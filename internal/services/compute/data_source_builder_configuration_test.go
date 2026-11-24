@@ -297,3 +297,31 @@ func TestBuilderConfigurationDataSource_Read_WindowsPlatform(t *testing.T) {
 		t.Fatalf("expected Shape.OS 'windows', got %+v", state.Shape)
 	}
 }
+
+func TestBuilderConfigurationDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Builder.GetBuilderConfigurationFunc = func(ctx context.Context, req *builderv1beta.GetBuilderConfigurationRequest) (*builderv1beta.GetBuilderConfigurationResponse, error) {
+		return nil, status.Error(codes.NotFound, "builder not found")
+	}
+
+	d, schemaResp := setupTestDataSourceBuilderConfiguration(t, srv)
+	cfg := compute.BuilderConfigurationDataSourceModel{
+		ID:                   types.StringNull(),
+		Platform:             types.StringValue("linux/amd64"),
+		BuilderName:          types.StringValue("missing-builder"),
+		BuildkitEndpoint:     types.StringNull(),
+		FullBuildkitEndpoint: types.StringNull(),
+		ServerCaPem:          types.StringNull(),
+		CacheSizeMb:          types.Int64Null(),
+		Shape:                nil,
+	}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &cfg)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on NotFound")
+	}
+}

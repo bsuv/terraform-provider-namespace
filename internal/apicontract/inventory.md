@@ -9,6 +9,30 @@
 
 ---
 
+## 0. Provider Configuration & OIDC Authentication Contract
+
+- **Schema Attributes (`internal/provider/provider.go`):**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `token` | String | Optional, Sensitive | `NonEmptyString()`, `ConflictsWith("token_file", "oidc_token", "tenant_id")` |
+  | `token_file` | String | Optional | `NonEmptyString()`, `ConflictsWith("token", "oidc_token", "tenant_id")` |
+  | `oidc_token` | String | Optional, Sensitive | `NonEmptyString()`, `ConflictsWith("token", "token_file")` |
+  | `tenant_id` | String | Optional | `NonEmptyString()`, `ConflictsWith("token", "token_file")` |
+  | `global_endpoint` | String | Optional | `ValidEndpoint()` |
+  | `iam_endpoint` | String | Optional | `ValidEndpoint()` |
+  | `compute_endpoint` | String | Optional | `ValidEndpoint()` |
+- **Precedence Chain (`internal/client/auth.go` `ResolveTokenSource`):**
+  1. HCL `token` (`StaticTokenSource` or `SessionTokenSource` if `st_`).
+  2. HCL `token_file` (`LocalTokenSource`).
+  3. HCL `oidc_token` / `tenant_id` (missing half may fall back to `NSC_OIDC_TOKEN` / `NSC_TENANT_ID`; partial pair or HCL conflict with `token`/`token_file` fails closed).
+  4. `NSC_TOKEN` environment variable.
+  5. `NSC_TOKEN_FILE` environment variable.
+  6. `NSC_OIDC_TOKEN` + `NSC_TENANT_ID` environment variables (partial pair or env conflict with `NSC_TOKEN`/`NSC_TOKEN_FILE` fails closed).
+  7. Provider-local default credential discovery (`/var/run/nsc/token.json` on Unix or `%NSC_METADATA_DIR%\token.json` / `%ProgramData%\Namespace\GuestAgent\metadata\token.json` on Windows, then `os.UserConfigDir()/ns/token.json`).
+- **OIDC Exchange RPC:** `namespace.cloud.iam.v1beta.TokenService/IssueTenantTokenWithOIDC` over `UnauthenticatedIAMConn` (`token == nil`, `ExecuteTokenIssuance`: 30s deadline, 1 attempt). `OIDCTokenSource` caches the returned tenant bearer token in memory and refreshes via `now().Add(minDuration).Before(cachedExpiry)`.
+
+---
+
 ## 1. Managed Resources
 
 ### 1.1 `resource "namespace_github_runner_profile"`
@@ -183,6 +207,65 @@
 
 ---
 
+### 1.6 `resource "namespace_buildkite_queue_settings"`
+- **Milestone:** M2 / M7
+- **gRPC Service:** `namespace.cloud.buildkite.QueueService` (`buildkitegrpc.QueueServiceClient`)
+- **RPC Methods:**
+  - Create / Update: `UpdateQueue(UpdateQueueRequest) returns (UpdateQueueResponse)` (Create pre-checks `GetQueue` to verify queue exists)
+  - Read: `GetQueue(GetQueueRequest) returns (GetQueueResponse)`
+  - Delete: `GetQueue` (NotFound -> success) then `UpdateQueue` with empty `&buildkite.QueueSettings{}` + post-update `GetQueue` verification
+- **Endpoint Class:** Global (`https://global.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token (`{"buildkite/queue", "manage"}` / `{"buildkite/queue", "read"}`)
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | `UseStateForUnknown()`, matches `queue_id` |
+  | `queue_id` | String | Required | `RequiresReplace()`, `NonEmptyString()` |
+  | `egress_policy_tag` | String | Optional | `NonEmptyString()` |
+  | `permissions` | Single Nested | Optional | Workload permissions block |
+  | `permissions.permissions_type` | String | Required | `OneOf("DEFAULT", "CUSTOM")` |
+  | `permissions.workload_permissions` | List Nested | Optional | Permitted only when `permissions_type == "CUSTOM"` (`resource_type` Required, `resource_id` Optional, `actions` Required List(String)) |
+  | `open_telemetry_settings` | Single Nested | Optional | OTel export settings |
+  | `open_telemetry_settings.otlp_endpoint` | String | Required | `NonEmptyString()` |
+  | `open_telemetry_settings.otlp_protocol` | String | Optional, Computed | Default `"OTLP_PROTOCOL_GRPC"`, `OneOf("OTLP_PROTOCOL_GRPC", "OTLP_PROTOCOL_HTTP_PROTOBUF")` |
+  | `open_telemetry_settings.resource_attributes` | Map(String) | Optional | Non-null string map |
+  | `open_telemetry_settings.headers` | List Nested | Optional | `name` Required, `value` Optional Sensitive, `value_from` Single Nested (`static` Optional Sensitive, `from_secret_id` Optional); exactly one of `value`/`value_from` (`static`/`from_secret_id`) |
+  | `cache_volume_settings` | Single Nested | Optional | Cache volume commit settings |
+  | `cache_volume_settings.commit` | String | Required | `OneOf("CACHE_VOLUME_COMMIT_DEFAULT", "CACHE_VOLUME_COMMIT_NEVER")` |
+- **Stable Identity & Import:** `queue_id`; `terraform import namespace_buildkite_queue_settings.name <queue_id>`.
+- **NotFound Semantics:** Create/Update NotFound -> error; Read NotFound -> remove from state; Delete NotFound -> success.
+- **Deadline / Retry Class:** Read: 30s, at most 4 attempts. Mutating: 60s, 1 attempt (fail-fast).
+
+---
+
+### 1.7 `resource "namespace_vault_secret"`
+- **Milestone:** M4 / M7
+- **gRPC Service:** `namespace.cloud.vault.v1beta.VaultService` (`vaultv1betagrpc.VaultServiceClient` via `SecretLifecycleClient`)
+- **RPC Methods:**
+  - Create: `CreateObject(CreateObjectRequest) returns (VaultObjectMetadata)`
+  - Read: `ListObjects(ListObjectsRequest) returns (ListObjectsResponse)` (metadata-only; NEVER calls `DescribeObject`)
+  - Update: `UpdateObject(UpdateObjectRequest) returns (VaultObjectMetadata)` (sends `if_version_matches`)
+  - Delete: `DeleteObject(DeleteObjectRequest) returns (Empty)` (sends `if_version_matches`)
+- **Endpoint Class:** Global (`https://global.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token (`{"vault/object", "manage"}` / `{"vault/object", "read"}`)
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | `UseStateForUnknown()`, matches `object_id` |
+  | `object_id` | String | Computed | `UseStateForUnknown()`, server object ID |
+  | `value_wo` | String | Optional, Sensitive, **WriteOnly** | `NonEmptyString()`; read from `req.Config` only, stored as null in plan/state |
+  | `value_wo_version` | Int64 | Optional | `Int64AtLeast(1)`; changing triggers in-place rotation |
+  | `description` | String | Optional | `RequiresReplace()` |
+  | `revealable` | Bool | Optional, Computed | Default `false`, `RequiresReplace()` (`ListObjects` omits `revealable`, so imported state defaults to `false`) |
+  | `labels` | Map(String) | Optional | `RequiresReplace()`, key `<=63` bytes (`^[a-z]([a-z0-9-.]*[a-z0-9])?$`), value `<=255` bytes, total `<=4096` bytes |
+  | `version` | String | Computed | Opaque server version for optimistic concurrency |
+  | `created_at` | String | Computed | `UseStateForUnknown()`, RFC3339 timestamp |
+- **Stable Identity & Import:** `object_id`; `terraform import namespace_vault_secret.name <object_id>`.
+- **Concurrency & NotFound Semantics:** `UpdateObject`/`DeleteObject` pass `if_version_matches`; `FailedPrecondition` surfaces concurrency conflict diagnostic. Read/Delete NotFound (or soft-deleted) -> remove from state / succeed.
+- **Deadline / Retry Class:** Read: 30s, at most 4 attempts. Mutating: 60s, 1 attempt (fail-fast).
+
+---
+
 ## 2. Ephemeral Resources
 
 ### 2.1 `ephemeral "namespace_tenant_token"`
@@ -323,6 +406,112 @@
   | `username` | String | Computed, Sensitive | HTTP Basic Auth username |
   | `password` | String | Computed, Sensitive | HTTP Basic Auth password |
   | `expires_at` | String | Computed | RFC3339 timestamp when credentials expire |
+
+---
+
+### 2.7 `ephemeral "namespace_tenant_client_certificate"`
+- **Milestone:** M3 / M7
+- **gRPC Service:** `namespace.cloud.iam.v1beta.TenantService` (`iamv1betagrpc.TenantServiceClient`)
+- **RPC Method:** `ExchangeTenantTokenForClientCert(ExchangeTenantTokenForClientCertRequest) returns (ExchangeTenantTokenForClientCertResponse)`
+- **Endpoint Class:** IAM (`https://iam.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token (`nsct_...`, `nsrt_...`)
+- **Lifecycle / Contract:** `Open` only. Exchanges caller's tenant credentials for an ephemeral client certificate for the supplied public key without writing to state.
+- **Deadline / Retry Class:** Issuance: 30s deadline, 1 attempt (fail-fast).
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `public_key_pem` | String | Required | `NonEmptyString()`, PEM-encoded public key |
+  | `permissions` | List Nested | Optional | Optional narrower permissions (`resource_type` Required `NonEmptyString()`, `resource_id` Required, `actions` Required List(String)) |
+  | `client_certificate_pem` | String | Computed, Sensitive | Issued PEM-encoded client certificate |
+
+---
+
+### 2.8 `ephemeral "namespace_oidc_tenant_token"`
+- **Milestone:** M3 / M7
+- **gRPC Service:** `namespace.cloud.iam.v1beta.TokenService` (`iamv1betagrpc.TokenServiceClient` via `UnauthenticatedTokenClient`)
+- **RPC Method:** `IssueTenantTokenWithOIDC(IssueTenantTokenWithOIDCRequest) returns (IssueTenantTokenResponse)`
+- **Endpoint Class:** IAM (`https://iam.namespaceapis.com:443`)
+- **Credential Class:** Unauthenticated IAM call carrying caller `oidc_token`
+- **Lifecycle / Contract:** `Open` only. Enables cross-tenant OIDC exchange without persisting either input JWT or returned bearer token.
+- **Deadline / Retry Class:** Issuance: 30s deadline, 1 attempt (fail-fast).
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `tenant_id` | String | Required | `NonEmptyString()` |
+  | `oidc_token` | String | Required, Sensitive | `NonEmptyString()` |
+  | `duration_secs` | Int64 | Optional | `Int64Between(1, 315576000000)` |
+  | `bearer_token` | String | Computed, Sensitive | Exchanged short-lived tenant bearer token |
+
+---
+
+### 2.9 `ephemeral "namespace_vault_secret"`
+- **Milestone:** M4 / M7
+- **gRPC Service:** `namespace.cloud.vault.v1beta.VaultService` (`vaultv1betagrpc.VaultServiceClient` via `SecretRevealClient`)
+- **RPC Method:** `DescribeObject(DescribeObjectRequest) returns (DescribeObjectResponse)`
+- **Endpoint Class:** Global (`https://global.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token (`{"vault/object", "read"}` + reveal permission)
+- **Lifecycle / Contract:** `Open` only. Reveals plaintext value in-memory only for objects created with `revealable = true`; rejects soft-deleted or non-revealable secrets.
+- **Deadline / Retry Class:** Read: 30s deadline, 15s per attempt, at most 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `object_id` | String | Required | `NonEmptyString()` |
+  | `value` | String | Computed, Sensitive | Plaintext secret value (ephemeral only) |
+  | `description` | String | Computed | Human-readable description |
+  | `version` | String | Computed | Opaque version identifier |
+  | `created_at` | String | Computed | RFC3339 creation timestamp |
+  | `deleted_at` | String | Computed | RFC3339 deletion timestamp, if present |
+  | `labels` | Map(String) | Computed | Key-value labels |
+
+---
+
+### 2.10 `ephemeral "namespace_bazel_cluster"`
+- **Milestone:** M5 / M7
+- **gRPC Service:** `namespace.cloud.integrations.bazel.v1beta.BazelService` (`bazelv1betagrpc.BazelServiceClient`)
+- **RPC Method:** `EnsureCluster(EnsureClusterRequest) returns (EnsureClusterResponse)`
+- **Endpoint Class:** Global (`https://global.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token
+- **Lifecycle / Contract:** `Open` only (defers if inputs are unknown). `EnsureCluster` may create or reuse durable server-side cluster infrastructure; Terraform does not manage destruction.
+- **Deadline / Retry Class:** Mutating: 60s deadline, 1 attempt (fail-fast).
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `key` | String | Optional | RFC 1123 label (`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`) |
+  | `auth_mode` | String | Optional | `OneOf("BAZEL_EXECUTION_AUTH_MODE_UNSPECIFIED", "BAZEL_EXECUTION_AUTH_MODE_MTLS", "BAZEL_EXECUTION_AUTH_MODE_STATIC")` |
+  | `enable_remote_asset_api` | Bool | Optional | Remote asset API toggle |
+  | `scheduler_endpoint` | String | Computed | Remote execution scheduler endpoint |
+  | `storage_endpoint` | String | Computed | Remote cache/CAS storage endpoint |
+  | `recommended_bazel_jobs` | Int64 | Computed | Recommended `--jobs` value |
+  | `recommended_bazel_remote_timeout_seconds` | Int64 | Computed | Recommended `--remote_timeout` in seconds |
+  | `recommended_bazel_remote_local_fallback` | Bool | Computed | Recommended `--remote_local_fallback` flag |
+  | `recommended_bazel_remote_download_outputs` | String | Computed | Recommended `--remote_download_outputs` mode |
+  | `build_event_endpoint` | String | Computed | BES gRPC endpoint |
+  | `credential_helper_domains` | List(String) | Computed | Credential helper domains |
+  | `remote_asset_endpoint` | String | Computed | Remote asset API endpoint |
+  | `build_event_results_url` | String | Computed | Build event results base URL |
+
+---
+
+### 2.11 `ephemeral "namespace_bazel_storage_cluster"`
+- **Milestone:** M5 / M7
+- **gRPC Service:** `namespace.cloud.integrations.bazel.v1beta.BazelService` (`bazelv1betagrpc.BazelServiceClient`)
+- **RPC Method:** `EnsureStorageCluster(EnsureStorageClusterRequest) returns (EnsureStorageClusterResponse)`
+- **Endpoint Class:** Global (`https://global.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token
+- **Lifecycle / Contract:** `Open` only (defers if inputs are unknown). `EnsureStorageCluster` may create or reuse durable server-side storage infrastructure.
+- **Deadline / Retry Class:** Mutating: 60s deadline, 1 attempt (fail-fast).
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `key` | String | Optional | RFC 1123 label (`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`) |
+  | `auth_mode` | String | Optional | `OneOf("BAZEL_EXECUTION_AUTH_MODE_UNSPECIFIED", "BAZEL_EXECUTION_AUTH_MODE_MTLS", "BAZEL_EXECUTION_AUTH_MODE_STATIC")` |
+  | `access_mode` | String | Optional | `OneOf("BAZEL_STORAGE_ACCESS_MODE_UNSPECIFIED", "BAZEL_STORAGE_ACCESS_MODE_READ_ONLY", "BAZEL_STORAGE_ACCESS_MODE_READ_WRITE")` |
+  | `enable_remote_asset_api` | Bool | Optional | Remote asset API toggle |
+  | `storage_endpoint` | String | Computed | Storage endpoint |
+  | `remote_asset_endpoint` | String | Computed | Remote asset API endpoint |
+  | `recommended_bazel_remote_upload_local_results` | Bool | Computed | Recommended `--remote_upload_local_results` flag |
+  | `build_event_endpoint` | String | Computed | BES gRPC endpoint |
+  | `build_event_results_url` | String | Computed | Build event results base URL |
 
 ---
 
@@ -647,3 +836,249 @@
   | `egress_cidrs.*.cidr` | String | Computed | Egress IP CIDR block |
   | `egress_cidrs.*.kind` | String | Computed | Allocation kind (`NAMESPACE_MANAGED`, `EXTERNAL_TRANSIT_PROVIDER`, `DEDICATED`, `KIND_UNKNOWN`) |
   | `egress_cidrs.*.segment` | String | Computed | Dedicated network segment identifier |
+
+---
+
+### 3.14 `data "namespace_buildkite_queue"`
+- **Milestone:** M2 / M7
+- **gRPC Service:** `namespace.cloud.buildkite.QueueService` (`buildkitegrpc.QueueServiceClient`)
+- **RPC Method:** `GetQueue(GetQueueRequest) returns (GetQueueResponse)`
+- **Endpoint Class:** Global (`https://global.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token (`{"buildkite/queue", "read"}`)
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Matches `queue_id` |
+  | `queue_id` | String | Required | `NonEmptyString()` |
+  | `queue_name` | String | Computed | Buildkite queue name |
+  | `cluster` | String | Computed | Buildkite cluster name |
+  | `organization` | Single Nested | Computed | `org_slug` (String), `org_uuid` (String) |
+  | `settings` | Single Nested | Computed | `egress_policy_tag`, `permissions` (`permissions_type`, `workload_permissions`), `open_telemetry_settings` (`otlp_endpoint`, `otlp_protocol`, `resource_attributes`, `headers` w/ Sensitive `value`/`value_from.static` & `from_secret_id`), `cache_volume_settings` (`commit`) |
+
+---
+
+### 3.15 `data "namespace_buildkite_queues"`
+- **Milestone:** M2 / M7
+- **gRPC Service:** `namespace.cloud.buildkite.QueueService`
+- **RPC Method:** `ListQueues(Empty) returns (ListQueuesResponse)`
+- **Endpoint Class:** Global
+- **Credential Class:** Tenant Bearer Token (`{"buildkite/queue", "read"}`)
+- **Ordering:** Unpaginated; sorted deterministically by `id`, `cluster`, `queue_name`.
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Fixed identifier (`"queues"`) |
+  | `queues` | List Nested | Computed | Elements share the `namespace_buildkite_queue` attribute structure |
+
+---
+
+### 3.16 `data "namespace_egress_policy"`
+- **Milestone:** M2 / M7
+- **gRPC Service:** `namespace.cloud.network.v1beta.EgressPolicyService` (`networkv1betagrpc.EgressPolicyServiceClient`)
+- **RPC Method:** `GetEgressPolicy(GetEgressPolicyRequest) returns (GetEgressPolicyResponse)`
+- **Endpoint Class:** Global (`https://global.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token (`{"network/egress-policy", "read"}`)
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Matches `tag` |
+  | `tag` | String | Required | `NonEmptyString()` |
+  | `description` | String | Computed | Policy description |
+  | `revision` | Int64 | Computed | Policy revision number |
+  | `spec` | Single Nested | Computed | `mode`, `deep_packet_inspection`, `additional_rulesets`, `rules` (`op`, `matcher.match_domains`, `allow`, `proxy.via_domain`, `inject` w/ Sensitive `value` & `from_endpoint`) |
+
+---
+
+### 3.17 `data "namespace_egress_policies"`
+- **Milestone:** M2 / M7
+- **gRPC Service:** `namespace.cloud.network.v1beta.EgressPolicyService`
+- **RPC Method:** `ListEgressPolicies(ListEgressPoliciesRequest) returns (ListEgressPoliciesResponse)`
+- **Endpoint Class:** Global
+- **Credential Class:** Tenant Bearer Token (`{"network/egress-policy", "read"}`)
+- **Ordering:** Unpaginated; sorted deterministically by `tag`, `revision`.
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Fixed identifier (`"egress_policies"`) |
+  | `policies` | List Nested | Computed | List of policies (`tag`, `description`, `revision`, `spec`) |
+
+---
+
+### 3.18 `data "namespace_tenant_groups"`
+- **Milestone:** M3 / M7
+- **gRPC Service:** `namespace.cloud.iam.v1beta.TenantService` (`iamv1betagrpc.TenantServiceClient`)
+- **RPC Method:** `ListTenantGroups(ListTenantGroupsRequest) returns (ListTenantGroupsResponse)`
+- **Endpoint Class:** IAM (`https://iam.namespaceapis.com:443`)
+- **Credential Class:** Partner Token (`{"iam/tenant-group", "read"}`)
+- **Ordering:** Unpaginated; sorted deterministically by `name`.
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Fixed identifier (`"tenant_groups"`) |
+  | `tenant_groups` | List Nested | Computed | `name`, `policies` (`policy`, `value`), `versions` (`policy`, `value`) |
+
+---
+
+### 3.19 `data "namespace_revokable_tokens"`
+- **Milestone:** M3 / M7
+- **gRPC Service:** `namespace.cloud.iam.v1beta.TokenService` (`iamv1betagrpc.TokenServiceClient`)
+- **RPC Method:** `ListRevokableTokens(ListRevokableTokensRequest) returns (ListRevokableTokensResponse)`
+- **Endpoint Class:** IAM (`https://iam.namespaceapis.com:443`)
+- **Credential Class:** Tenant Bearer Token
+- **Security & Ordering:** Metadata-only audit/inventory (`tok_*`); never exposes bearer secrets. Paginated via cursor; sorted by `created_at` asc then `token_id` asc.
+- **Deadline / Retry Class:** Paginated Read: 2m overall, 15s/page, max 4 attempts/page.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Fixed identifier (`"revokable_tokens"`) |
+  | `include_revoked` | Bool | Optional | Include revoked tokens when `true` |
+  | `tokens` | List Nested | Computed | `token_id`, `tenant_id`, `name`, `description`, `created_at`, `expires_at`, `revoked_at`, `revoked_by_actor_id`, `creator_actor_id`, `scope`, `state`, `permissions` (`resource_type`, `resource_id`, `actions`) |
+
+---
+
+### 3.20 `data "namespace_compute_concurrency"`
+- **Milestone:** M6 / M7
+- **gRPC Service:** `namespace.cloud.compute.v1beta.UsageService` (`computev1betagrpc.UsageServiceClient`)
+- **RPC Method:** `GetConcurrency(GetConcurrencyRequest) returns (GetConcurrencyResponse)`
+- **Endpoint Class:** Regional Compute
+- **Credential Class:** Tenant Bearer Token
+- **Ordering & Notes:** Unpaginated; pools sorted deterministically by `name` and `platforms`. **Note:** concurrency pools can overlap and should not be summed.
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Fixed identifier (`"compute_concurrency"`) |
+  | `pools` | List Nested | Computed | `name` (String), `platforms` (List(String)), `limits` (`max_cpu`, `max_memory_mb`, `max_instance_count`), `active_concurrency` (`instance_count`, `cpu`, `memory_mb`) |
+
+---
+
+### 3.21 `data "namespace_registry_repositories"`
+- **Milestone:** M5 / M7
+- **gRPC Service:** `namespace.cloud.registry.v1beta.ContainerRegistryService`
+- **RPC Method:** `ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse)`
+- **Endpoint Class:** Global
+- **Credential Class:** Tenant Bearer Token (`{"containerregistry/repository", "list"}`)
+- **Pagination & Ordering:** Cursor-paginated; sorted by `name` asc, then `last_push` asc.
+- **Deadline / Retry Class:** Paginated Read: 2m overall, 15s/page, max 4 attempts/page.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Fixed identifier (`"repositories"`) |
+  | `repositories` | List Nested | Computed | `name` (String), `last_push` (String, RFC3339) |
+
+---
+
+### 3.22 `data "namespace_registry_tags"`
+- **Milestone:** M5 / M7
+- **gRPC Service:** `namespace.cloud.registry.v1beta.ContainerRegistryService`
+- **RPC Method:** `ListTags(ListTagsRequest) returns (ListTagsResponse)`
+- **Endpoint Class:** Global
+- **Credential Class:** Tenant Bearer Token (`{"containerregistry/repository", "list"}`)
+- **Pagination & Ordering:** Cursor-paginated; sorted by `tag`, `created_at`, `image.digest`.
+- **Deadline / Retry Class:** Paginated Read: 2m overall, 15s/page, max 4 attempts/page.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Matches `repository` |
+  | `repository` | String | Required | `NonEmptyString()` |
+  | `tags` | List Nested | Computed | `tag`, `created_at`, `image` (`repository`, `digest`, `created_at`, `expires_at`, `deleted_at`, `size_bytes`, `labels`, `tags`) |
+
+---
+
+### 3.23 `data "namespace_persistent_volumes"`
+- **Milestone:** M6 / M7
+- **gRPC Service:** `namespace.cloud.compute.v1beta.StorageService`
+- **RPC Method:** `ListPersistentVolumes(ListPersistentVolumesRequest) returns (ListPersistentVolumesResponse)`
+- **Endpoint Class:** Regional Compute
+- **Credential Class:** Tenant Bearer Token (`{"compute/storage", "read"}`)
+- **Pagination & Ordering:** Cursor-paginated (maps `site` to `stdlib.StringMatcher`); sorted by `created_at`, `id`.
+- **Deadline / Retry Class:** Paginated Read: 2m overall, 15s/page, max 4 attempts/page.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Deterministic filter ID |
+  | `tag` | String | Optional | `NonEmptyString()` |
+  | `site` | String | Optional | `NonEmptyString()` |
+  | `volumes` | List Nested | Computed | `id`, `tag`, `site`, `size_mb`, `created_at`, `destroyed_at`, `attached_to`, `released_at`, `released_reason` |
+
+---
+
+### 3.24 `data "namespace_persistent_volume_snapshots"`
+- **Milestone:** M6 / M7
+- **gRPC Service:** `namespace.cloud.compute.v1beta.StorageService`
+- **RPC Method:** `ListPersistentVolumeSnapshots(ListPersistentVolumeSnapshotsRequest) returns (ListPersistentVolumeSnapshotsResponse)`
+- **Endpoint Class:** Regional Compute
+- **Credential Class:** Tenant Bearer Token (`{"compute/storage", "read"}`)
+- **Ordering:** Unpaginated; sorted by `created_at`, `id`.
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Optional, Computed | `NonEmptyString()` filter |
+  | `tag` | String | Optional | `NonEmptyString()` filter |
+  | `site` | String | Optional | `NonEmptyString()` filter |
+  | `snapshots` | List Nested | Computed | `id`, `created_at`, `used_bytes`, `snapshot_from`, `completed_snapshot`, `net_new_used_bytes`, `attached_instance_id`, `released_at`, `released_reason`, `abandoned_at`, `metadata_version` |
+
+---
+
+### 3.25 `data "namespace_persistent_volume_snapshot"`
+- **Milestone:** M6 / M7
+- **gRPC Service:** `namespace.cloud.compute.v1beta.StorageService`
+- **RPC Method:** `DescribePersistentVolumeSnapshot(DescribePersistentVolumeSnapshotRequest) returns (DescribePersistentVolumeSnapshotResponse)`
+- **Endpoint Class:** Regional Compute
+- **Credential Class:** Tenant Bearer Token (`{"compute/storage", "read"}`)
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Required | `NonEmptyString()` |
+  | `tag` | String | Required | `NonEmptyString()` |
+  | `site` | String | Optional | `NonEmptyString()` |
+  | `created_at` | String | Computed | RFC3339 creation timestamp |
+  | `used_bytes` | Int64 | Computed | Snapshot used bytes |
+  | `snapshot_from` | String | Computed | Parent snapshot ID |
+  | `completed_snapshot` | String | Computed | Completed snapshot reference |
+  | `net_new_used_bytes` | Int64 | Computed | Net new bytes |
+  | `attached_instance_id` | String | Computed | Attached compute instance ID |
+  | `released_at` | String | Computed | RFC3339 release timestamp |
+  | `released_reason` | String | Computed | Release reason |
+  | `abandoned_at` | String | Computed | RFC3339 abandonment timestamp |
+  | `metadata_version` | String | Computed | Snapshot metadata version |
+  | `usage` | Single Nested | Computed | `snapshot_blob_id`, `page_count`, `page_bytes`, `allocated_block_count`, `block_size_bytes`, `allocated_bytes` |
+
+---
+
+### 3.26 `data "namespace_cache_volume_summaries"`
+- **Milestone:** M6 / M7
+- **gRPC Service:** `namespace.cloud.compute.v1beta.StorageService`
+- **RPC Method:** `ListVolumeTagSummaries(ListVolumeTagSummariesRequest) returns (ListVolumeTagSummariesResponse)`
+- **Endpoint Class:** Regional Compute
+- **Credential Class:** Tenant Bearer Token (`{"compute/storage", "read"}`)
+- **Ordering:** Unpaginated; sorted by `tag`, `created_at`, `size_mb`.
+- **Deadline / Retry Class:** Read: 30s deadline, 15s/attempt, max 4 attempts.
+- **Schema Attributes:**
+  | Attribute | Type | Nature | Modifiers / Validators |
+  |---|---|---|---|
+  | `id` | String | Computed | Fixed identifier (`"cache_volume_summaries"`) |
+  | `summaries` | List Nested | Computed | `tag`, `size_mb`, `created_at`, `generations` (sorted by `created_at`, `id`) |
+
+---
+
+## 4. Explicitly Deferred Surfaces (R7)
+
+The following surfaces are explicitly deferred and must **not** be registered or exported by `internal/provider/`:
+
+- `namespace_egress_policy` managed resource (only read-only `namespace_egress_policy` / `namespace_egress_policies` data sources are implemented)
+- `namespace_iam_revokable_token` managed resource (only read-only `namespace_revokable_tokens` data source is implemented)
+- `namespace_tenant` managed resource
+- `image.v1beta.ImageService` blueprints (distinct from `github.v1beta.ImageService.ListBaseImages` used by `namespace_github_base_images`)
+- `ManagementService` (`SetKnownImages` / `GetKnownImages`)
+- `experimental.*` and `private.*` services
+- `AuditService`, `ArtifactsService`, `TestResultsService`, `CommandService`, `ObservabilityService`
+- `ComputeService` instance lifecycle (`CreateInstance`, etc.; only `GetNetworkConfiguration` is wrapped)
+- Imperative actions (`RebuildProfileImage`, `UpdateImageLifetime`)

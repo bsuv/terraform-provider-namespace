@@ -143,6 +143,8 @@ func e2eCleanEnv(extraEnv ...string) []string {
 	dropPrefixes := []string{
 		"NSC_TOKEN=",
 		"NSC_TOKEN_FILE=",
+		"NSC_OIDC_TOKEN=",
+		"NSC_TENANT_ID=",
 		"NSC_GLOBAL_ENDPOINT=",
 		"NSC_IAM_ENDPOINT=",
 		"NSC_ENDPOINT=",
@@ -322,6 +324,8 @@ func e2eMakeProviderConfig(ctx context.Context, p tfprovider.Provider, values ma
 	attrTypes := map[string]tftypes.Type{
 		"token":            tftypes.String,
 		"token_file":       tftypes.String,
+		"oidc_token":       tftypes.String,
+		"tenant_id":        tftypes.String,
 		"global_endpoint":  tftypes.String,
 		"iam_endpoint":     tftypes.String,
 		"compute_endpoint": tftypes.String,
@@ -2172,6 +2176,8 @@ func TestE2E_T1_R2Auth_InlineSTTokenInEnvExchangesViaUserSessions(t *testing.T) 
 
 	t.Setenv("NSC_TOKEN", stTok)
 	t.Setenv("NSC_TOKEN_FILE", "")
+	t.Setenv("NSC_OIDC_TOKEN", "")
+	t.Setenv("NSC_TENANT_ID", "")
 
 	sessSrv := &e2eTestUserSessionsServer{
 		handler: func(ctx context.Context, req *sessions.IssueTenantTokenFromSessionRequest) (*sessions.IssueTenantTokenFromSessionResponse, error) {
@@ -2239,6 +2245,8 @@ func TestE2E_T1_R2Auth_RawSTFileInTokenFileAndEnvExchangesViaUserSessions(t *tes
 				DialOptions:     []grpc.DialOption{grpc.WithContextDialer(dialer)},
 			}
 			t.Setenv("NSC_TOKEN", "")
+			t.Setenv("NSC_OIDC_TOKEN", "")
+			t.Setenv("NSC_TENANT_ID", "")
 			if mode == "TokenFile" {
 				t.Setenv("NSC_TOKEN_FILE", "")
 				cfg.TokenFile = tokPath
@@ -2280,6 +2288,8 @@ func TestE2E_T1_R2Auth_UnixDefaultUserConfigResolution(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", fakeXDG)
 	t.Setenv("NSC_TOKEN", "")
 	t.Setenv("NSC_TOKEN_FILE", "")
+	t.Setenv("NSC_OIDC_TOKEN", "")
+	t.Setenv("NSC_TENANT_ID", "")
 
 	userCfgDir, err := os.UserConfigDir()
 	if err != nil {
@@ -2326,6 +2336,8 @@ func TestE2E_T1_R2Auth_WindowsMetadataDirAndCrossBuild(t *testing.T) {
 	progData := t.TempDir()
 	t.Setenv("NSC_TOKEN", "")
 	t.Setenv("NSC_TOKEN_FILE", "")
+	t.Setenv("NSC_OIDC_TOKEN", "")
+	t.Setenv("NSC_TENANT_ID", "")
 	t.Setenv("NSC_METADATA_DIR", metaDir)
 	t.Setenv("ProgramData", progData)
 
@@ -4589,6 +4601,8 @@ func TestE2E_T2_R2Auth_PrecedenceChainWithSTExchange(t *testing.T) {
 	// Case 1: cfg.Token (st_) overrides NSC_TOKEN & NSC_TOKEN_FILE
 	t.Setenv("NSC_TOKEN", envTok)
 	t.Setenv("NSC_TOKEN_FILE", filePath)
+	t.Setenv("NSC_OIDC_TOKEN", "")
+	t.Setenv("NSC_TENANT_ID", "")
 	sess1 := &e2eTestUserSessionsServer{
 		handler: func(ctx context.Context, req *sessions.IssueTenantTokenFromSessionRequest) (*sessions.IssueTenantTokenFromSessionResponse, error) {
 			return &sessions.IssueTenantTokenFromSessionResponse{TenantToken: exchangedCfg}, nil
@@ -4642,6 +4656,8 @@ func TestE2E_T2_R2Auth_WindowsMetadataDirEmptyFallbackAndDirError(t *testing.T) 
 	progData := t.TempDir()
 	t.Setenv("NSC_TOKEN", "")
 	t.Setenv("NSC_TOKEN_FILE", "")
+	t.Setenv("NSC_OIDC_TOKEN", "")
+	t.Setenv("NSC_TENANT_ID", "")
 	t.Setenv("NSC_METADATA_DIR", "   ")
 	t.Setenv("ProgramData", progData)
 

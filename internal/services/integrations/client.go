@@ -13,6 +13,8 @@ import (
 // ServiceClient defines the gRPC client operations required by integrations/cache services.
 type ServiceClient interface {
 	EnsureBazelCache(ctx context.Context, req *bazelv1beta.EnsureBazelCacheRequest) (*bazelv1beta.EnsureBazelCacheResponse, error)
+	EnsureCluster(ctx context.Context, req *bazelv1beta.EnsureClusterRequest) (*bazelv1beta.EnsureClusterResponse, error)
+	EnsureStorageCluster(ctx context.Context, req *bazelv1beta.EnsureStorageClusterRequest) (*bazelv1beta.EnsureStorageClusterResponse, error)
 	EnsureGradleCache(ctx context.Context, req *gradlev1beta.EnsureGradleCacheRequest) (*gradlev1beta.EnsureGradleCacheResponse, error)
 	EnsureHttpCache(ctx context.Context, req *httpcachev1beta.EnsureHttpCacheRequest) (*httpcachev1beta.EnsureHttpCacheResponse, error)
 }
@@ -35,6 +37,28 @@ func (d *DomainClient) EnsureBazelCache(ctx context.Context, req *bazelv1beta.En
 	}
 	return client.ExecuteMutating(ctx, func(callCtx context.Context) (*bazelv1beta.EnsureBazelCacheResponse, error) {
 		return cli.EnsureBazelCache(callCtx, req)
+	})
+}
+
+// EnsureCluster ensures Bazel remote execution and storage cluster infrastructure with fail-fast mutating deadline policy (60s).
+func (d *DomainClient) EnsureCluster(ctx context.Context, req *bazelv1beta.EnsureClusterRequest) (*bazelv1beta.EnsureClusterResponse, error) {
+	cli, err := d.client.BazelClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecuteMutating(ctx, func(callCtx context.Context) (*bazelv1beta.EnsureClusterResponse, error) {
+		return cli.EnsureCluster(callCtx, req)
+	})
+}
+
+// EnsureStorageCluster ensures Bazel remote storage cluster infrastructure with fail-fast mutating deadline policy (60s).
+func (d *DomainClient) EnsureStorageCluster(ctx context.Context, req *bazelv1beta.EnsureStorageClusterRequest) (*bazelv1beta.EnsureStorageClusterResponse, error) {
+	cli, err := d.client.BazelClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecuteMutating(ctx, func(callCtx context.Context) (*bazelv1beta.EnsureStorageClusterResponse, error) {
+		return cli.EnsureStorageCluster(callCtx, req)
 	})
 }
 

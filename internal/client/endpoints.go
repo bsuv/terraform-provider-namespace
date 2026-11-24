@@ -32,9 +32,10 @@ type EndpointPool struct {
 	dialOpts    []grpc.DialOption
 	creds       credentials.TransportCredentials
 
-	globalConn  *grpc.ClientConn
-	iamConn     *grpc.ClientConn
-	computeConn *grpc.ClientConn
+	globalConn    *grpc.ClientConn
+	iamConn       *grpc.ClientConn
+	unauthIAMConn *grpc.ClientConn
+	computeConn   *grpc.ClientConn
 }
 
 // EndpointConfig specifies the connection parameters for the endpoint pool.
@@ -149,6 +150,24 @@ func (p *EndpointPool) IAMConn(ctx context.Context) (*grpc.ClientConn, error) {
 	return conn, nil
 }
 
+// UnauthenticatedIAMConn returns or creates an unauthenticated client connection to the IAM endpoint
+// (for RPCs such as IssueTenantTokenWithOIDC where credentials are supplied in the request payload).
+func (p *EndpointPool) UnauthenticatedIAMConn(ctx context.Context) (*grpc.ClientConn, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.unauthIAMConn != nil {
+		return p.unauthIAMConn, nil
+	}
+
+	conn, err := p.dialWithTokenSource(ctx, p.iamEndpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to unauthenticated IAM endpoint %s: %w", p.iamEndpoint, err)
+	}
+	p.unauthIAMConn = conn
+	return conn, nil
+}
+
 // ComputeConn returns or creates the client connection to the Compute endpoint.
 func (p *EndpointPool) ComputeConn(ctx context.Context) (*grpc.ClientConn, error) {
 	p.mu.Lock()
@@ -171,10 +190,14 @@ func (p *EndpointPool) ComputeConn(ctx context.Context) (*grpc.ClientConn, error
 }
 
 func (p *EndpointPool) dial(ctx context.Context, endpoint string) (*grpc.ClientConn, error) {
+	return p.dialWithTokenSource(ctx, endpoint, p.tokenSource)
+}
+
+func (p *EndpointPool) dialWithTokenSource(ctx context.Context, endpoint string, ts TokenSource) (*grpc.ClientConn, error) {
 	uaOption := grpc.WithUserAgent(fmt.Sprintf("terraform-provider-namespace/%s", p.version))
 	opts := append([]grpc.DialOption{uaOption}, p.dialOpts...)
 
-	return NewConnectionWithEndpointWithTransportCredentials(ctx, endpoint, p.tokenSource, p.creds, opts...)
+	return NewConnectionWithEndpointWithTransportCredentials(ctx, endpoint, ts, p.creds, opts...)
 }
 
 // Close closes all open connections in the pool.
@@ -194,6 +217,12 @@ func (p *EndpointPool) Close() error {
 			errs = append(errs, fmt.Sprintf("iam: %v", err))
 		}
 		p.iamConn = nil
+	}
+	if p.unauthIAMConn != nil {
+		if err := p.unauthIAMConn.Close(); err != nil {
+			errs = append(errs, fmt.Sprintf("unauth iam: %v", err))
+		}
+		p.unauthIAMConn = nil
 	}
 	if p.computeConn != nil {
 		if err := p.computeConn.Close(); err != nil {

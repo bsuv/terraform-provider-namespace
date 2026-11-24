@@ -1687,3 +1687,23 @@ func TestRunnerProfileConfigValidator_UnknownAndNullCacheVolumeElements(t *testi
 		}
 	})
 }
+
+func TestRunnerProfileResource_ImportState_NotFoundReturnsExplicitError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Profile.ListProfilesFunc = func(ctx context.Context, req *emptypb.Empty) (*githubv1beta.ListProfilesResponse, error) {
+		return nil, status.Error(codes.NotFound, "runner profiles store not found")
+	}
+
+	r, schemaResp := setupTestResource(t, srv)
+	impR := r.(resource.ResourceWithImportState)
+
+	resp := &resource.ImportStateResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	impR.ImportState(ctx, resource.ImportStateRequest{ID: "prof_missing"}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected explicit error diagnostic on ImportState NotFound, got none")
+	}
+	if !strings.Contains(resp.Diagnostics.Errors()[0].Summary(), "Not Found") {
+		t.Fatalf("expected summary containing 'Not Found', got %q", resp.Diagnostics.Errors()[0].Summary())
+	}
+}

@@ -409,3 +409,79 @@ func TestSharedImageResource_EmptySuffix_PreservesEmptyString(t *testing.T) {
 		t.Errorf("expected state Suffix to be empty string, got %q", stateResult.Suffix.ValueString())
 	}
 }
+
+func TestSharedImageResource_Read_NilResponseAndNilElements(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nil ListSharedImages response removes state without panic", func(t *testing.T) {
+		srv := testutil.NewMockServer()
+		srv.Registry.ListSharedImagesFunc = func(ctx context.Context, req *registryv1beta.ListSharedImagesRequest) (*registryv1beta.ListSharedImagesResponse, error) {
+			return nil, nil
+		}
+
+		r, schemaResp := setupTestSharedImageResource(t, srv)
+		prior := tfsdk.State{Schema: schemaResp.Schema}
+		_ = prior.Set(ctx, &registry.SharedImageResourceModel{
+			ID:               types.StringValue("shr_1"),
+			Repository:       types.StringValue("repo"),
+			Digest:           types.StringValue("sha256:abc"),
+			Visibility:       types.StringValue("PUBLIC"),
+			ExpiresAt:        types.StringNull(),
+			Suffix:           types.StringNull(),
+			SharedRepository: types.StringValue("shr_repo"),
+			SharedDigest:     types.StringValue("sha256:abc"),
+			ImageRef:         types.StringValue("ref"),
+		})
+
+		resp := &resource.ReadResponse{State: prior}
+		r.Read(ctx, resource.ReadRequest{State: prior}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+		}
+		if !resp.State.Raw.IsNull() {
+			t.Fatalf("expected state removed on nil ListSharedImages response, got %v", resp.State.Raw)
+		}
+	})
+
+	t.Run("nil elements in SharedImages slice are skipped safely", func(t *testing.T) {
+		srv := testutil.NewMockServer()
+		srv.Registry.ListSharedImagesFunc = func(ctx context.Context, req *registryv1beta.ListSharedImagesRequest) (*registryv1beta.ListSharedImagesResponse, error) {
+			return &registryv1beta.ListSharedImagesResponse{
+				SharedImages: []*registryv1beta.SharedImage{
+					nil,
+					{
+						Id:               "shr_1",
+						Visibility:       registryv1beta.Visibility_PUBLIC,
+						SharedRepository: "shr_repo",
+						SharedDigest:     "sha256:abc",
+						ImageRef:         "ref",
+					},
+				},
+			}, nil
+		}
+
+		r, schemaResp := setupTestSharedImageResource(t, srv)
+		prior := tfsdk.State{Schema: schemaResp.Schema}
+		_ = prior.Set(ctx, &registry.SharedImageResourceModel{
+			ID:               types.StringValue("shr_1"),
+			Repository:       types.StringValue("repo"),
+			Digest:           types.StringValue("sha256:abc"),
+			Visibility:       types.StringValue("PUBLIC"),
+			ExpiresAt:        types.StringNull(),
+			Suffix:           types.StringNull(),
+			SharedRepository: types.StringValue("shr_repo"),
+			SharedDigest:     types.StringValue("sha256:abc"),
+			ImageRef:         types.StringValue("ref"),
+		})
+
+		resp := &resource.ReadResponse{State: prior}
+		r.Read(ctx, resource.ReadRequest{State: prior}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+		}
+		var out registry.SharedImageResourceModel
+		if diags := resp.State.Get(ctx, &out); diags.HasError() || out.ID.ValueString() != "shr_1" {
+			t.Fatalf("expected matched shr_1 state, got out=%+v diags=%v", out, diags)
+		}
+	})
+}

@@ -3,6 +3,7 @@ package iam
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -361,8 +362,12 @@ func (e *tenantTokenEphemeralResource) Open(ctx context.Context, req ephemeral.O
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "open", "namespace_tenant_token")
 		return
 	}
+	if tokenResp == nil || strings.TrimSpace(tokenResp.GetBearerToken()) == "" {
+		resp.Diagnostics.AddError("API Response Error", "IssueTenantToken returned an empty bearer token.")
+		return
+	}
 
-	data.BearerToken = types.StringValue(tokenResp.BearerToken)
+	data.BearerToken = types.StringValue(tokenResp.GetBearerToken())
 
 	diags = resp.Result.Set(ctx, &data)
 	resp.Diagnostics.Append(diags...)

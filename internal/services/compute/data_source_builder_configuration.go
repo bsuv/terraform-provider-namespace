@@ -149,6 +149,11 @@ func (d *builderConfigurationDataSource) Read(ctx context.Context, req datasourc
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	platform := config.Platform.ValueString()
 	builderName := config.BuilderName.ValueString()
 
@@ -164,7 +169,13 @@ func (d *builderConfigurationDataSource) Read(ctx context.Context, req datasourc
 
 	rpcResp, err := d.client.GetBuilderConfiguration(ctx, rpcReq)
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_builder_configuration")
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Builder Configuration Not Found", "No builder configuration found for builder_name=%q platform=%q: %s", builderName, platform, err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_builder_configuration") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Builder Configuration Not Found", "No builder configuration found for builder_name=%q platform=%q: %s", builderName, platform, err.Error())
+		}
 		return
 	}
 

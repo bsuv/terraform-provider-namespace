@@ -1128,6 +1128,8 @@ func TestChallenger_MatrixScenario_CacheEphemeral_PlanDeferralAndExpiration(t *t
 		ensureCalled = true
 		return &bazelv1beta.EnsureBazelCacheResponse{
 			CacheEndpoint: "grpcs://bazel.namespaceapis.com:443",
+			ClientCertPem: "mock-client-cert",
+			ClientKeyPem:  "mock-client-key",
 			ExpiresAt:     timestamppb.New(time.Now().Add(1 * time.Hour)),
 		}, nil
 	}
@@ -1233,6 +1235,8 @@ func TestChallenger_MatrixScenario_ProviderAuthPrecedenceAndAliases(t *testing.T
 	// 1. Config Token takes precedence over Config TokenFile and Env Vars
 	t.Setenv("NSC_TOKEN", "env-token")
 	t.Setenv("NSC_TOKEN_FILE", tokenFile2)
+	t.Setenv("NSC_OIDC_TOKEN", "")
+	t.Setenv("NSC_TENANT_ID", "")
 
 	ts, err := client.ResolveTokenSource(ctx, client.AuthConfig{
 		Token:     "explicit-config-token",

@@ -179,3 +179,84 @@ func TestRegistry_Adversarial_ConcurrentReadStress(t *testing.T) {
 		t.Errorf("expected %d successes, got %d", numWorkers*2, successCount.Load())
 	}
 }
+
+// TestRegistry_Adversarial_ConcurrentRepositoriesAndTagsStress tests 50 concurrent ListRepositories and ListTags calls.
+func TestRegistry_Adversarial_ConcurrentRepositoriesAndTagsStress(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+
+	now := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+
+	srv.Registry.ListRepositoriesFunc = func(ctx context.Context, req *registryv1beta.ListRepositoriesRequest) (*registryv1beta.ListRepositoriesResponse, error) {
+		return &registryv1beta.ListRepositoriesResponse{
+			Repositories: []*registryv1beta.Repository{
+				{Name: "app/api", LastPush: timestamppb.New(now)},
+				{Name: "app/web", LastPush: timestamppb.New(now)},
+			},
+		}, nil
+	}
+
+	srv.Registry.ListTagsFunc = func(ctx context.Context, req *registryv1beta.ListTagsRequest) (*registryv1beta.ListTagsResponse, error) {
+		return &registryv1beta.ListTagsResponse{
+			Tags: []*registryv1beta.Tag{
+				{
+					Tag:       "latest",
+					CreatedAt: timestamppb.New(now),
+					Image: &registryv1beta.Image{
+						Repository: req.GetRepository(),
+						Digest:     "sha256:latest",
+						CreatedAt:  timestamppb.New(now),
+					},
+				},
+			},
+		}, nil
+	}
+
+	dsRepos, schemaRepos := setupTestDataSourceRegistryRepositories(t, srv)
+	dsTags, schemaTags := setupTestDataSourceRegistryTags(t, srv)
+
+	const numWorkers = 50
+	var wg sync.WaitGroup
+	var successCount atomic.Int64
+
+	for i := 0; i < numWorkers; i++ {
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			cfg := registry.RegistryRepositoriesDataSourceModel{
+				ID: types.StringNull(),
+			}
+			st := tfsdk.State{Schema: schemaRepos.Schema}
+			_ = st.Set(ctx, &cfg)
+			req := datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaRepos.Schema, Raw: st.Raw}}
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaRepos.Schema}}
+			dsRepos.Read(ctx, req, resp)
+			if !resp.Diagnostics.HasError() {
+				successCount.Add(1)
+			}
+		}()
+
+		go func(idx int) {
+			defer wg.Done()
+			cfg := registry.RegistryTagsDataSourceModel{
+				ID:         types.StringNull(),
+				Repository: types.StringValue(fmt.Sprintf("stress-repo-%d", idx)),
+			}
+			st := tfsdk.State{Schema: schemaTags.Schema}
+			_ = st.Set(ctx, &cfg)
+			req := datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaTags.Schema, Raw: st.Raw}}
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaTags.Schema}}
+			dsTags.Read(ctx, req, resp)
+			if !resp.Diagnostics.HasError() {
+				successCount.Add(1)
+			}
+		}(i)
+	}
+
+	wg.Wait()
+
+	if successCount.Load() != int64(numWorkers*2) {
+		t.Errorf("expected %d successes, got %d", numWorkers*2, successCount.Load())
+	}
+}

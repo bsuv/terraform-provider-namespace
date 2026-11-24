@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
+	"github.com/bsuv/terraform-provider-namespace/internal/tfutil"
 )
 
 var (
@@ -92,9 +93,20 @@ func (d *networkConfigurationDataSource) Configure(ctx context.Context, req data
 }
 
 func (d *networkConfigurationDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	rpcResp, err := d.client.GetNetworkConfiguration(ctx, &computev1beta.GetNetworkConfigurationRequest{})
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_network_configuration")
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Network Configuration Not Found", "Failed to get network configuration: %s", err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_network_configuration") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Network Configuration Not Found", "Failed to get network configuration: %s", err.Error())
+		}
 		return
 	}
 
@@ -104,6 +116,9 @@ func (d *networkConfigurationDataSource) Read(ctx context.Context, req datasourc
 	var cidrList []NetworkEgressCIDRModel
 	if egress := rpcResp.GetEgress(); egress != nil {
 		for _, c := range egress.GetEgressCidrs() {
+			if c == nil {
+				continue
+			}
 			cidrModel := NetworkEgressCIDRModel{
 				Cidr: types.StringValue(c.GetCidr()),
 				Kind: types.StringValue(c.GetKind().String()),
@@ -120,12 +135,15 @@ func (d *networkConfigurationDataSource) Read(ctx context.Context, req datasourc
 	if cidrList == nil {
 		cidrList = []NetworkEgressCIDRModel{}
 	} else {
-		// Deterministic sort: by CIDR string, then by Segment
-		sort.Slice(cidrList, func(i, j int) bool {
+		// Deterministic sort: by CIDR string, then by Segment, then by Kind
+		sort.SliceStable(cidrList, func(i, j int) bool {
 			if cidrList[i].Cidr.ValueString() != cidrList[j].Cidr.ValueString() {
 				return cidrList[i].Cidr.ValueString() < cidrList[j].Cidr.ValueString()
 			}
-			return cidrList[i].Segment.ValueString() < cidrList[j].Segment.ValueString()
+			if cidrList[i].Segment.ValueString() != cidrList[j].Segment.ValueString() {
+				return cidrList[i].Segment.ValueString() < cidrList[j].Segment.ValueString()
+			}
+			return cidrList[i].Kind.ValueString() < cidrList[j].Kind.ValueString()
 		})
 	}
 

@@ -2,6 +2,8 @@ package client
 
 import (
 	"context"
+	"errors"
+	"math"
 	"math/rand/v2"
 	"time"
 
@@ -164,8 +166,9 @@ func ExecuteWithRetry[T any](ctx context.Context, policy RetryPolicy, op func(ct
 		// Check if error is retryable
 		retryable, retryDelay := isRetryable(err)
 		if !retryable {
-			// Only retry DeadlineExceeded when local attempt timer expired while overall opCtx has remaining budget
-			if attemptExpired && opCtx.Err() == nil {
+			// Only retry when local attempt timer expired while overall opCtx has remaining budget
+			// and the returned error represents a timeout/cancellation rather than a definitive gRPC status.
+			if attemptExpired && opCtx.Err() == nil && isAttemptTimeoutError(err) {
 				retryDelay = 0
 			} else {
 				break
@@ -182,9 +185,18 @@ func ExecuteWithRetry[T any](ctx context.Context, policy RetryPolicy, op func(ct
 		} else {
 			// Full jitter exponential backoff: sleep in [0, currentCeiling)
 			delay = time.Duration(rand.Float64() * float64(currentCeiling))
-			currentCeiling *= 2
-			if currentCeiling > maxInterval {
+			if delay < 0 {
+				delay = currentCeiling
+			}
+			if currentCeiling > maxInterval/2 {
 				currentCeiling = maxInterval
+			} else if currentCeiling > time.Duration(math.MaxInt64/2) {
+				currentCeiling = time.Duration(math.MaxInt64)
+			} else {
+				currentCeiling *= 2
+				if currentCeiling > maxInterval {
+					currentCeiling = maxInterval
+				}
 			}
 		}
 
@@ -219,4 +231,14 @@ func isRetryable(err error) (bool, time.Duration) {
 	default:
 		return false, 0
 	}
+}
+
+func isAttemptTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	if st, ok := status.FromError(err); ok {
+		return st.Code() == codes.DeadlineExceeded || st.Code() == codes.Canceled
+	}
+	return false
 }

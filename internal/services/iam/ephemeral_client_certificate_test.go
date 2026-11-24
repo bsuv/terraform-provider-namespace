@@ -1484,3 +1484,57 @@ func TestClientCertificateEphemeralResource_Open_UnknownAndNullListElements(t *t
 		}
 	})
 }
+
+func TestClientCertificateEphemeralResource_Open_NilAndEmptyResponseErrors(t *testing.T) {
+	ctx := context.Background()
+
+	run := func(t *testing.T, r ephemeral.EphemeralResource) {
+		t.Helper()
+		var schemaResp ephemeral.SchemaResponse
+		r.Schema(ctx, ephemeral.SchemaRequest{}, &schemaResp)
+		inputModel := iam.ClientCertificateEphemeralModel{
+			TenantID:             types.StringValue("tenant_123"),
+			ActorID:              types.StringValue("actor_456"),
+			DurationSecs:         types.Int64Value(3600),
+			PublicKeyPEM:         types.StringNull(),
+			Policies:             types.ListNull(iam.TenantTokenPolicyObjectType),
+			Access:               types.ObjectNull(iam.AccessPolicyAttrTypes),
+			ClientCertificatePEM: types.StringNull(),
+			PrivateKeyPEM:        types.StringNull(),
+		}
+		st := tfsdk.State{Schema: schemaResp.Schema}
+		if diags := st.Set(ctx, &inputModel); diags.HasError() {
+			t.Fatalf("set config: %v", diags)
+		}
+		var openResp ephemeral.OpenResponse
+		openResp.Result = tfsdk.EphemeralResultData{Schema: schemaResp.Schema}
+		r.Open(ctx, ephemeral.OpenRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: st.Raw}}, &openResp)
+		if !openResp.Diagnostics.HasError() {
+			t.Fatal("expected error diagnostic on nil/empty response, got none")
+		}
+		if !openResp.Result.Raw.IsNull() {
+			t.Fatalf("expected unset Result on error, got %v", openResp.Result.Raw)
+		}
+	}
+
+	t.Run("nil_response_in_process", func(t *testing.T) {
+		run(t, iam.NewClientCertificateEphemeralResourceWithClient(&nilIAMResponseStub{}))
+	})
+
+	for _, tc := range []struct {
+		name string
+		pem  string
+	}{
+		{"empty_response", ""},
+		{"whitespace_response", "  \n "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testutil.NewMockServer()
+			srv.Tenant.IssueTenantClientCertificateFunc = func(ctx context.Context, req *iamv1beta.IssueTenantClientCertificateRequest) (*iamv1beta.IssueTenantClientCertificateResponse, error) {
+				return &iamv1beta.IssueTenantClientCertificateResponse{ClientCertificatePem: tc.pem}, nil
+			}
+			r, _ := setupTestClientCertificateEphemeralResource(t, srv)
+			run(t, r)
+		})
+	}
+}

@@ -139,6 +139,11 @@ func (d *persistentVolumeDataSource) Read(ctx context.Context, req datasource.Re
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	id := config.ID.ValueString()
 	tag := config.Tag.ValueString()
 	site := config.Site.ValueString()

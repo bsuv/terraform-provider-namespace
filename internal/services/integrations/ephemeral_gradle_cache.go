@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	gradlev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/gradle/v1beta"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
@@ -144,12 +145,22 @@ func (e *gradleCacheEphemeralResource) Open(ctx context.Context, req ephemeral.O
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "open", "namespace_gradle_cache")
 		return
 	}
+	if cacheResp == nil ||
+		strings.TrimSpace(cacheResp.GetCacheEndpointUrl()) == "" ||
+		strings.TrimSpace(cacheResp.GetUsername()) == "" ||
+		strings.TrimSpace(cacheResp.GetPassword()) == "" {
+		resp.Diagnostics.AddError(
+			"API Response Error",
+			"EnsureGradleCache returned an empty response or missing endpoint/credentials.",
+		)
+		return
+	}
 
-	data.CacheEndpointURL = types.StringValue(cacheResp.CacheEndpointUrl)
-	data.Username = types.StringValue(cacheResp.Username)
-	data.Password = types.StringValue(cacheResp.Password)
-	data.ExpiresAt = tfutil.TimestampToTFString(cacheResp.ExpiresAt)
-	data.Site = types.StringValue(cacheResp.Site)
+	data.CacheEndpointURL = types.StringValue(cacheResp.GetCacheEndpointUrl())
+	data.Username = types.StringValue(cacheResp.GetUsername())
+	data.Password = types.StringValue(cacheResp.GetPassword())
+	data.ExpiresAt = tfutil.TimestampToTFString(cacheResp.GetExpiresAt())
+	data.Site = types.StringValue(cacheResp.GetSite())
 
 	diags = resp.Result.Set(ctx, &data)
 	resp.Diagnostics.Append(diags...)

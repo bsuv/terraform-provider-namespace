@@ -9,22 +9,26 @@ import (
 	"sync"
 
 	builderv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/builder/v1beta/builderv1betagrpc"
+	buildkitegrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/buildkite/buildkitegrpc"
 	computev1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/compute/v1beta/computev1betagrpc"
 	githubv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/github/v1beta/githubv1betagrpc"
 	iamv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/iam/v1beta/iamv1betagrpc"
 	bazelv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/bazel/v1beta/bazelv1betagrpc"
 	gradlev1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/gradle/v1beta/gradlev1betagrpc"
 	httpcachev1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/httpcache/v1beta/httpcachev1betagrpc"
+	networkv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/network/v1beta/networkv1betagrpc"
 	registryv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/registry/v1beta/registryv1betagrpc"
 	vaultv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/vault/v1beta/vaultv1betagrpc"
 
 	builderv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/builder/v1beta"
+	buildkite "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/buildkite"
 	computev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/compute/v1beta"
 	githubv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/github/v1beta"
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
 	bazelv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/bazel/v1beta"
 	gradlev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/gradle/v1beta"
 	httpcachev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/httpcache/v1beta"
+	networkv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/network/v1beta"
 	registryv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/registry/v1beta"
 	vaultv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/vault/v1beta"
 	stdlib "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/stdlib"
@@ -45,19 +49,23 @@ type MockServer struct {
 	listener *bufconn.Listener
 	server   *grpc.Server
 
-	Profile     *MockProfileServiceServer
-	Image       *MockImageServiceServer
-	Tenant      *MockTenantServiceServer
-	Membership  *MockTenantMembershipServiceServer
-	Registry    *MockContainerRegistryServiceServer
-	Token       *MockTokenServiceServer
-	BazelCache  *MockBazelCacheServiceServer
-	GradleCache *MockGradleCacheServiceServer
-	HttpCache   *MockHttpCacheServiceServer
-	Storage     *MockStorageServiceServer
-	Builder     *MockBuilderServiceServer
-	Compute     *MockComputeServiceServer
-	Vault       *MockVaultServiceServer
+	Profile      *MockProfileServiceServer
+	Image        *MockImageServiceServer
+	Tenant       *MockTenantServiceServer
+	Membership   *MockTenantMembershipServiceServer
+	Registry     *MockContainerRegistryServiceServer
+	Token        *MockTokenServiceServer
+	BazelCache   *MockBazelCacheServiceServer
+	GradleCache  *MockGradleCacheServiceServer
+	HttpCache    *MockHttpCacheServiceServer
+	Storage      *MockStorageServiceServer
+	Builder      *MockBuilderServiceServer
+	Compute      *MockComputeServiceServer
+	Vault        *MockVaultServiceServer
+	Queue        *MockQueueServiceServer
+	EgressPolicy *MockEgressPolicyServiceServer
+	Bazel        *MockBazelServiceServer
+	Usage        *MockUsageServiceServer
 }
 
 // NewMockServer creates and initializes an in-memory gRPC MockServer with all services.
@@ -78,6 +86,10 @@ func NewMockServer() *MockServer {
 	mockBuilder := &MockBuilderServiceServer{}
 	mockCompute := &MockComputeServiceServer{}
 	mockVault := &MockVaultServiceServer{}
+	mockQueue := &MockQueueServiceServer{}
+	mockEgressPolicy := &MockEgressPolicyServiceServer{}
+	mockBazelService := &MockBazelServiceServer{}
+	mockUsage := &MockUsageServiceServer{}
 
 	githubv1betagrpc.RegisterProfileServiceServer(srv, mockProfile)
 	githubv1betagrpc.RegisterImageServiceServer(srv, mockImage)
@@ -92,23 +104,31 @@ func NewMockServer() *MockServer {
 	builderv1betagrpc.RegisterBuilderServiceServer(srv, mockBuilder)
 	computev1betagrpc.RegisterComputeServiceServer(srv, mockCompute)
 	vaultv1betagrpc.RegisterVaultServiceServer(srv, mockVault)
+	buildkitegrpc.RegisterQueueServiceServer(srv, mockQueue)
+	networkv1betagrpc.RegisterEgressPolicyServiceServer(srv, mockEgressPolicy)
+	bazelv1betagrpc.RegisterBazelServiceServer(srv, mockBazelService)
+	computev1betagrpc.RegisterUsageServiceServer(srv, mockUsage)
 
 	return &MockServer{
-		listener:    lis,
-		server:      srv,
-		Profile:     mockProfile,
-		Image:       mockImage,
-		Tenant:      mockTenant,
-		Membership:  mockMembership,
-		Registry:    mockRegistry,
-		Token:       mockToken,
-		BazelCache:  mockBazel,
-		GradleCache: mockGradle,
-		HttpCache:   mockHttp,
-		Storage:     mockStorage,
-		Builder:     mockBuilder,
-		Compute:     mockCompute,
-		Vault:       mockVault,
+		listener:     lis,
+		server:       srv,
+		Profile:      mockProfile,
+		Image:        mockImage,
+		Tenant:       mockTenant,
+		Membership:   mockMembership,
+		Registry:     mockRegistry,
+		Token:        mockToken,
+		BazelCache:   mockBazel,
+		GradleCache:  mockGradle,
+		HttpCache:    mockHttp,
+		Storage:      mockStorage,
+		Builder:      mockBuilder,
+		Compute:      mockCompute,
+		Vault:        mockVault,
+		Queue:        mockQueue,
+		EgressPolicy: mockEgressPolicy,
+		Bazel:        mockBazelService,
+		Usage:        mockUsage,
 	}
 }
 
@@ -136,6 +156,11 @@ func (s *MockServer) Dialer() func(context.Context, string) (net.Conn, error) {
 	return func(ctx context.Context, _ string) (net.Conn, error) {
 		return s.listener.DialContext(ctx)
 	}
+}
+
+// DialOption returns a grpc.DialOption configured to dial this MockServer over bufconn.
+func (s *MockServer) DialOption() grpc.DialOption {
+	return grpc.WithContextDialer(s.Dialer())
 }
 
 // --- Mock Service Implementations ---
@@ -311,11 +336,12 @@ type MockTenantServiceServer struct {
 	iamv1betagrpc.UnimplementedTenantServiceServer
 	mu sync.Mutex
 
-	EnsureTenantGroupFunc            func(ctx context.Context, req *iamv1beta.EnsureTenantGroupRequest) (*iamv1beta.TenantGroupResponse, error)
-	DescribeTenantGroupFunc          func(ctx context.Context, req *iamv1beta.TenantGroupReference) (*iamv1beta.DescribeTenantGroupResponse, error)
-	ListTenantGroupsFunc             func(ctx context.Context, req *iamv1beta.ListTenantGroupsRequest) (*iamv1beta.ListTenantGroupsResponse, error)
-	DeleteTenantGroupFunc            func(ctx context.Context, req *iamv1beta.TenantGroupReference) (*emptypb.Empty, error)
-	IssueTenantClientCertificateFunc func(ctx context.Context, req *iamv1beta.IssueTenantClientCertificateRequest) (*iamv1beta.IssueTenantClientCertificateResponse, error)
+	EnsureTenantGroupFunc                func(ctx context.Context, req *iamv1beta.EnsureTenantGroupRequest) (*iamv1beta.TenantGroupResponse, error)
+	DescribeTenantGroupFunc              func(ctx context.Context, req *iamv1beta.TenantGroupReference) (*iamv1beta.DescribeTenantGroupResponse, error)
+	ListTenantGroupsFunc                 func(ctx context.Context, req *iamv1beta.ListTenantGroupsRequest) (*iamv1beta.ListTenantGroupsResponse, error)
+	DeleteTenantGroupFunc                func(ctx context.Context, req *iamv1beta.TenantGroupReference) (*emptypb.Empty, error)
+	IssueTenantClientCertificateFunc     func(ctx context.Context, req *iamv1beta.IssueTenantClientCertificateRequest) (*iamv1beta.IssueTenantClientCertificateResponse, error)
+	ExchangeTenantTokenForClientCertFunc func(ctx context.Context, req *iamv1beta.ExchangeTenantTokenForClientCertRequest) (*iamv1beta.ExchangeTenantTokenForClientCertResponse, error)
 }
 
 func (m *MockTenantServiceServer) EnsureTenantGroup(ctx context.Context, req *iamv1beta.EnsureTenantGroupRequest) (*iamv1beta.TenantGroupResponse, error) {
@@ -363,6 +389,15 @@ func (m *MockTenantServiceServer) IssueTenantClientCertificate(ctx context.Conte
 	return nil, status.Error(codes.Unimplemented, "method IssueTenantClientCertificate not implemented")
 }
 
+func (m *MockTenantServiceServer) ExchangeTenantTokenForClientCert(ctx context.Context, req *iamv1beta.ExchangeTenantTokenForClientCertRequest) (*iamv1beta.ExchangeTenantTokenForClientCertResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ExchangeTenantTokenForClientCertFunc != nil {
+		return m.ExchangeTenantTokenForClientCertFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ExchangeTenantTokenForClientCert not implemented")
+}
+
 // MockTenantMembershipServiceServer implements TenantMembershipServiceServer with hook functions.
 type MockTenantMembershipServiceServer struct {
 	iamv1betagrpc.UnimplementedTenantMembershipServiceServer
@@ -394,6 +429,8 @@ type MockContainerRegistryServiceServer struct {
 	UpdateRepositoryPolicyFunc func(ctx context.Context, req *registryv1beta.UpdateRepositoryPolicyRequest) (*emptypb.Empty, error)
 	GetImageFunc               func(ctx context.Context, req *registryv1beta.GetImageRequest) (*registryv1beta.GetImageResponse, error)
 	ListImagesFunc             func(ctx context.Context, req *registryv1beta.ListImagesRequest) (*registryv1beta.ListImagesResponse, error)
+	ListRepositoriesFunc       func(ctx context.Context, req *registryv1beta.ListRepositoriesRequest) (*registryv1beta.ListRepositoriesResponse, error)
+	ListTagsFunc               func(ctx context.Context, req *registryv1beta.ListTagsRequest) (*registryv1beta.ListTagsResponse, error)
 }
 
 func (m *MockContainerRegistryServiceServer) ShareImage(ctx context.Context, req *registryv1beta.ShareImageRequest) (*registryv1beta.SharedImage, error) {
@@ -475,6 +512,24 @@ func (m *MockContainerRegistryServiceServer) ListImages(ctx context.Context, req
 		return m.ListImagesFunc(ctx, req)
 	}
 	return nil, status.Error(codes.Unimplemented, "method ListImages not implemented")
+}
+
+func (m *MockContainerRegistryServiceServer) ListRepositories(ctx context.Context, req *registryv1beta.ListRepositoriesRequest) (*registryv1beta.ListRepositoriesResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListRepositoriesFunc != nil {
+		return m.ListRepositoriesFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListRepositories not implemented")
+}
+
+func (m *MockContainerRegistryServiceServer) ListTags(ctx context.Context, req *registryv1beta.ListTagsRequest) (*registryv1beta.ListTagsResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListTagsFunc != nil {
+		return m.ListTagsFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListTags not implemented")
 }
 
 // EnableStatefulImages configures GetImageFunc and ListImagesFunc on this mock server
@@ -660,8 +715,10 @@ type MockTokenServiceServer struct {
 	iamv1betagrpc.UnimplementedTokenServiceServer
 	mu sync.Mutex
 
-	IssueTenantTokenFunc func(ctx context.Context, req *iamv1beta.IssueTenantTokenRequest) (*iamv1beta.IssueTenantTokenResponse, error)
-	IssueIdTokenFunc     func(ctx context.Context, req *iamv1beta.IssueIdTokenRequest) (*iamv1beta.IssueIdTokenResponse, error)
+	IssueTenantTokenFunc         func(ctx context.Context, req *iamv1beta.IssueTenantTokenRequest) (*iamv1beta.IssueTenantTokenResponse, error)
+	IssueIdTokenFunc             func(ctx context.Context, req *iamv1beta.IssueIdTokenRequest) (*iamv1beta.IssueIdTokenResponse, error)
+	IssueTenantTokenWithOIDCFunc func(ctx context.Context, req *iamv1beta.IssueTenantTokenWithOIDCRequest) (*iamv1beta.IssueTenantTokenResponse, error)
+	ListRevokableTokensFunc      func(ctx context.Context, req *iamv1beta.ListRevokableTokensRequest) (*iamv1beta.ListRevokableTokensResponse, error)
 }
 
 func (m *MockTokenServiceServer) IssueTenantToken(ctx context.Context, req *iamv1beta.IssueTenantTokenRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
@@ -680,6 +737,24 @@ func (m *MockTokenServiceServer) IssueIdToken(ctx context.Context, req *iamv1bet
 		return m.IssueIdTokenFunc(ctx, req)
 	}
 	return nil, status.Error(codes.Unimplemented, "method IssueIdToken not implemented")
+}
+
+func (m *MockTokenServiceServer) IssueTenantTokenWithOIDC(ctx context.Context, req *iamv1beta.IssueTenantTokenWithOIDCRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.IssueTenantTokenWithOIDCFunc != nil {
+		return m.IssueTenantTokenWithOIDCFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method IssueTenantTokenWithOIDC not implemented")
+}
+
+func (m *MockTokenServiceServer) ListRevokableTokens(ctx context.Context, req *iamv1beta.ListRevokableTokensRequest) (*iamv1beta.ListRevokableTokensResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListRevokableTokensFunc != nil {
+		return m.ListRevokableTokensFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListRevokableTokens not implemented")
 }
 
 // MockBazelCacheServiceServer implements BazelCacheServiceServer with hook functions.
@@ -738,8 +813,12 @@ type MockStorageServiceServer struct {
 	computev1betagrpc.UnimplementedStorageServiceServer
 	mu sync.Mutex
 
-	GetVolumeTagSummaryFunc      func(ctx context.Context, req *computev1beta.GetVolumeTagSummaryRequest) (*computev1beta.GetVolumeTagSummaryResponse, error)
-	DescribePersistentVolumeFunc func(ctx context.Context, req *computev1beta.DescribePersistentVolumeRequest) (*computev1beta.DescribePersistentVolumeResponse, error)
+	GetVolumeTagSummaryFunc              func(ctx context.Context, req *computev1beta.GetVolumeTagSummaryRequest) (*computev1beta.GetVolumeTagSummaryResponse, error)
+	DescribePersistentVolumeFunc         func(ctx context.Context, req *computev1beta.DescribePersistentVolumeRequest) (*computev1beta.DescribePersistentVolumeResponse, error)
+	ListPersistentVolumesFunc            func(ctx context.Context, req *computev1beta.ListPersistentVolumesRequest) (*computev1beta.ListPersistentVolumesResponse, error)
+	ListPersistentVolumeSnapshotsFunc    func(ctx context.Context, req *computev1beta.ListPersistentVolumeSnapshotsRequest) (*computev1beta.ListPersistentVolumeSnapshotsResponse, error)
+	DescribePersistentVolumeSnapshotFunc func(ctx context.Context, req *computev1beta.DescribePersistentVolumeSnapshotRequest) (*computev1beta.DescribePersistentVolumeSnapshotResponse, error)
+	ListVolumeTagSummariesFunc           func(ctx context.Context, req *computev1beta.ListVolumeTagSummariesRequest) (*computev1beta.ListVolumeTagSummariesResponse, error)
 }
 
 func (m *MockStorageServiceServer) GetVolumeTagSummary(ctx context.Context, req *computev1beta.GetVolumeTagSummaryRequest) (*computev1beta.GetVolumeTagSummaryResponse, error) {
@@ -758,6 +837,42 @@ func (m *MockStorageServiceServer) DescribePersistentVolume(ctx context.Context,
 		return m.DescribePersistentVolumeFunc(ctx, req)
 	}
 	return nil, status.Error(codes.Unimplemented, "method DescribePersistentVolume not implemented")
+}
+
+func (m *MockStorageServiceServer) ListPersistentVolumes(ctx context.Context, req *computev1beta.ListPersistentVolumesRequest) (*computev1beta.ListPersistentVolumesResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListPersistentVolumesFunc != nil {
+		return m.ListPersistentVolumesFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListPersistentVolumes not implemented")
+}
+
+func (m *MockStorageServiceServer) ListPersistentVolumeSnapshots(ctx context.Context, req *computev1beta.ListPersistentVolumeSnapshotsRequest) (*computev1beta.ListPersistentVolumeSnapshotsResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListPersistentVolumeSnapshotsFunc != nil {
+		return m.ListPersistentVolumeSnapshotsFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListPersistentVolumeSnapshots not implemented")
+}
+
+func (m *MockStorageServiceServer) DescribePersistentVolumeSnapshot(ctx context.Context, req *computev1beta.DescribePersistentVolumeSnapshotRequest) (*computev1beta.DescribePersistentVolumeSnapshotResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.DescribePersistentVolumeSnapshotFunc != nil {
+		return m.DescribePersistentVolumeSnapshotFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method DescribePersistentVolumeSnapshot not implemented")
+}
+
+func (m *MockStorageServiceServer) ListVolumeTagSummaries(ctx context.Context, req *computev1beta.ListVolumeTagSummariesRequest) (*computev1beta.ListVolumeTagSummariesResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListVolumeTagSummariesFunc != nil {
+		return m.ListVolumeTagSummariesFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListVolumeTagSummaries not implemented")
 }
 
 // MockBuilderServiceServer implements builderv1betagrpc.BuilderServiceServer with hook functions.
@@ -811,6 +926,9 @@ type MockVaultServiceServer struct {
 
 	ListObjectsFunc    func(ctx context.Context, req *vaultv1beta.ListObjectsRequest) (*vaultv1beta.ListObjectsResponse, error)
 	DescribeObjectFunc func(ctx context.Context, req *vaultv1beta.DescribeObjectRequest) (*vaultv1beta.DescribeObjectResponse, error)
+	CreateObjectFunc   func(ctx context.Context, req *vaultv1beta.CreateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error)
+	UpdateObjectFunc   func(ctx context.Context, req *vaultv1beta.UpdateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error)
+	DeleteObjectFunc   func(ctx context.Context, req *vaultv1beta.DeleteObjectRequest) (*emptypb.Empty, error)
 }
 
 func (m *MockVaultServiceServer) ListObjects(ctx context.Context, req *vaultv1beta.ListObjectsRequest) (*vaultv1beta.ListObjectsResponse, error) {
@@ -829,4 +947,139 @@ func (m *MockVaultServiceServer) DescribeObject(ctx context.Context, req *vaultv
 		return m.DescribeObjectFunc(ctx, req)
 	}
 	return nil, status.Error(codes.Unimplemented, "method DescribeObject not implemented")
+}
+
+func (m *MockVaultServiceServer) CreateObject(ctx context.Context, req *vaultv1beta.CreateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.CreateObjectFunc != nil {
+		return m.CreateObjectFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method CreateObject not implemented")
+}
+
+func (m *MockVaultServiceServer) UpdateObject(ctx context.Context, req *vaultv1beta.UpdateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.UpdateObjectFunc != nil {
+		return m.UpdateObjectFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method UpdateObject not implemented")
+}
+
+func (m *MockVaultServiceServer) DeleteObject(ctx context.Context, req *vaultv1beta.DeleteObjectRequest) (*emptypb.Empty, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.DeleteObjectFunc != nil {
+		return m.DeleteObjectFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method DeleteObject not implemented")
+}
+
+// MockQueueServiceServer implements buildkitegrpc.QueueServiceServer with hook functions.
+type MockQueueServiceServer struct {
+	buildkitegrpc.UnimplementedQueueServiceServer
+	mu sync.Mutex
+
+	GetQueueFunc    func(ctx context.Context, req *buildkite.GetQueueRequest) (*buildkite.QueueResponse, error)
+	ListQueuesFunc  func(ctx context.Context, req *buildkite.ListQueuesRequest) (*buildkite.ListQueuesResponse, error)
+	UpdateQueueFunc func(ctx context.Context, req *buildkite.UpdateQueueRequest) (*buildkite.QueueResponse, error)
+}
+
+func (m *MockQueueServiceServer) GetQueue(ctx context.Context, req *buildkite.GetQueueRequest) (*buildkite.QueueResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.GetQueueFunc != nil {
+		return m.GetQueueFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method GetQueue not implemented")
+}
+
+func (m *MockQueueServiceServer) ListQueues(ctx context.Context, req *buildkite.ListQueuesRequest) (*buildkite.ListQueuesResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListQueuesFunc != nil {
+		return m.ListQueuesFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListQueues not implemented")
+}
+
+func (m *MockQueueServiceServer) UpdateQueue(ctx context.Context, req *buildkite.UpdateQueueRequest) (*buildkite.QueueResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.UpdateQueueFunc != nil {
+		return m.UpdateQueueFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method UpdateQueue not implemented")
+}
+
+// MockEgressPolicyServiceServer implements networkv1betagrpc.EgressPolicyServiceServer with hook functions.
+type MockEgressPolicyServiceServer struct {
+	networkv1betagrpc.UnimplementedEgressPolicyServiceServer
+	mu sync.Mutex
+
+	GetEgressPolicyFunc    func(ctx context.Context, req *networkv1beta.GetEgressPolicyRequest) (*networkv1beta.GetEgressPolicyResponse, error)
+	ListEgressPoliciesFunc func(ctx context.Context, req *networkv1beta.ListEgressPoliciesRequest) (*networkv1beta.ListEgressPoliciesResponse, error)
+}
+
+func (m *MockEgressPolicyServiceServer) GetEgressPolicy(ctx context.Context, req *networkv1beta.GetEgressPolicyRequest) (*networkv1beta.GetEgressPolicyResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.GetEgressPolicyFunc != nil {
+		return m.GetEgressPolicyFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method GetEgressPolicy not implemented")
+}
+
+func (m *MockEgressPolicyServiceServer) ListEgressPolicies(ctx context.Context, req *networkv1beta.ListEgressPoliciesRequest) (*networkv1beta.ListEgressPoliciesResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListEgressPoliciesFunc != nil {
+		return m.ListEgressPoliciesFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method ListEgressPolicies not implemented")
+}
+
+// MockBazelServiceServer implements bazelv1betagrpc.BazelServiceServer with hook functions.
+type MockBazelServiceServer struct {
+	bazelv1betagrpc.UnimplementedBazelServiceServer
+	mu sync.Mutex
+
+	EnsureClusterFunc        func(ctx context.Context, req *bazelv1beta.EnsureClusterRequest) (*bazelv1beta.EnsureClusterResponse, error)
+	EnsureStorageClusterFunc func(ctx context.Context, req *bazelv1beta.EnsureStorageClusterRequest) (*bazelv1beta.EnsureStorageClusterResponse, error)
+}
+
+func (m *MockBazelServiceServer) EnsureCluster(ctx context.Context, req *bazelv1beta.EnsureClusterRequest) (*bazelv1beta.EnsureClusterResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.EnsureClusterFunc != nil {
+		return m.EnsureClusterFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method EnsureCluster not implemented")
+}
+
+func (m *MockBazelServiceServer) EnsureStorageCluster(ctx context.Context, req *bazelv1beta.EnsureStorageClusterRequest) (*bazelv1beta.EnsureStorageClusterResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.EnsureStorageClusterFunc != nil {
+		return m.EnsureStorageClusterFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method EnsureStorageCluster not implemented")
+}
+
+// MockUsageServiceServer implements computev1betagrpc.UsageServiceServer with hook functions.
+type MockUsageServiceServer struct {
+	computev1betagrpc.UnimplementedUsageServiceServer
+	mu sync.Mutex
+
+	GetConcurrencyFunc func(ctx context.Context, req *computev1beta.GetConcurrencyRequest) (*computev1beta.GetConcurrencyResponse, error)
+}
+
+func (m *MockUsageServiceServer) GetConcurrency(ctx context.Context, req *computev1beta.GetConcurrencyRequest) (*computev1beta.GetConcurrencyResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.GetConcurrencyFunc != nil {
+		return m.GetConcurrencyFunc(ctx, req)
+	}
+	return nil, status.Error(codes.Unimplemented, "method GetConcurrency not implemented")
 }

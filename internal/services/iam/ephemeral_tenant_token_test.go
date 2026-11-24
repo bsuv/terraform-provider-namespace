@@ -1262,3 +1262,55 @@ func TestTenantTokenEphemeralResource_Open_UnknownAndNullListElements(t *testing
 		}
 	})
 }
+
+func TestTenantTokenEphemeralResource_Open_NilAndEmptyResponseErrors(t *testing.T) {
+	ctx := context.Background()
+
+	run := func(t *testing.T, r ephemeral.EphemeralResource) {
+		t.Helper()
+		var schemaResp ephemeral.SchemaResponse
+		r.Schema(ctx, ephemeral.SchemaRequest{}, &schemaResp)
+		inputModel := iam.TenantTokenEphemeralModel{
+			TenantID:     types.StringValue("tenant_123"),
+			ActorID:      types.StringValue("actor_456"),
+			DurationSecs: types.Int64Value(3600),
+			Policies:     types.ListNull(iam.TenantTokenPolicyObjectType),
+			Access:       types.ObjectNull(iam.AccessPolicyAttrTypes),
+			BearerToken:  types.StringNull(),
+		}
+		st := tfsdk.State{Schema: schemaResp.Schema}
+		if diags := st.Set(ctx, &inputModel); diags.HasError() {
+			t.Fatalf("set config: %v", diags)
+		}
+		var openResp ephemeral.OpenResponse
+		openResp.Result = tfsdk.EphemeralResultData{Schema: schemaResp.Schema}
+		r.Open(ctx, ephemeral.OpenRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: st.Raw}}, &openResp)
+		if !openResp.Diagnostics.HasError() {
+			t.Fatal("expected error diagnostic on nil/empty response, got none")
+		}
+		if !openResp.Result.Raw.IsNull() {
+			t.Fatalf("expected unset Result on error, got %v", openResp.Result.Raw)
+		}
+	}
+
+	t.Run("nil_response_in_process", func(t *testing.T) {
+		run(t, iam.NewTenantTokenEphemeralResourceWithClient(&nilIAMResponseStub{}))
+	})
+
+	for _, tc := range []struct {
+		name string
+		tok  string
+	}{
+		{"empty_response", ""},
+		{"whitespace_response", "  \t "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testutil.NewMockServer()
+			srv.Token.IssueTenantTokenFunc = func(ctx context.Context, req *iamv1beta.IssueTenantTokenRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
+				return &iamv1beta.IssueTenantTokenResponse{BearerToken: tc.tok}, nil
+			}
+			r, _ := setupTestTenantTokenEphemeralResource(t, srv)
+			run(t, r)
+		})
+	}
+}

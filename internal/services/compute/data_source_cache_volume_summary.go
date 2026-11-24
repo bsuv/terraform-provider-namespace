@@ -83,56 +83,7 @@ func (d *cacheVolumeSummaryDataSource) Schema(ctx context.Context, req datasourc
 				Description: "List of cache volume generations associated with this tag.",
 				Computed:    true,
 				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"id": schema.StringAttribute{
-							Description: "Unique identifier for this cache volume generation.",
-							Computed:    true,
-						},
-						"tag": schema.StringAttribute{
-							Description: "Volume tag name.",
-							Computed:    true,
-						},
-						"created_at": schema.StringAttribute{
-							Description: "RFC3339 creation timestamp.",
-							Computed:    true,
-						},
-						"destroyed_at": schema.StringAttribute{
-							Description: "RFC3339 destruction timestamp, if destroyed.",
-							Computed:    true,
-						},
-						"size_mb": schema.Int64Attribute{
-							Description: "Volume size in megabytes.",
-							Computed:    true,
-						},
-						"state": schema.StringAttribute{
-							Description: "Volume lifecycle state (e.g. STATE_IN_USE, STATE_AT_REST, STATE_EXPIRED, STATE_ABANDONED).",
-							Computed:    true,
-						},
-						"generation_reason": schema.StringAttribute{
-							Description: "Reason this cache volume generation was started.",
-							Computed:    true,
-						},
-						"attached_to": schema.StringAttribute{
-							Description: "Compute instance ID the volume was attached to.",
-							Computed:    true,
-						},
-						"attached_at": schema.StringAttribute{
-							Description: "RFC3339 timestamp when attached.",
-							Computed:    true,
-						},
-						"detached_at": schema.StringAttribute{
-							Description: "RFC3339 timestamp when detached.",
-							Computed:    true,
-						},
-						"used_mb_when_attached": schema.Int64Attribute{
-							Description: "Data used on volume when attached in megabytes.",
-							Computed:    true,
-						},
-						"used_mb_when_detached": schema.Int64Attribute{
-							Description: "Data used on volume when detached in megabytes.",
-							Computed:    true,
-						},
-					},
+					Attributes: cacheVolumeGenerationAttributes(),
 				},
 			},
 		},
@@ -166,6 +117,11 @@ func (d *cacheVolumeSummaryDataSource) Read(ctx context.Context, req datasource.
 		unknownAttributes = append(unknownAttributes, "tag")
 	}
 	if tfutil.DeferDataSourceReadIfUnknown(req, resp, unknownAttributes...) {
+		return
+	}
+
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
 		return
 	}
 
@@ -207,8 +163,86 @@ func (d *cacheVolumeSummaryDataSource) Read(ctx context.Context, req datasource.
 	state.SizeMb = types.Int64Value(int64(summary.GetSizeMb()))
 	state.CreatedAt = tfutil.TimestampToTFString(summary.GetCreatedAt())
 
-	generations := make([]CacheVolumeGenerationModel, 0, len(summary.GetGenerations()))
-	for _, gen := range summary.GetGenerations() {
+	state.Generations = mapAndSortCacheVolumeGenerations(summary.GetGenerations())
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+}
+
+func cacheVolumeGenerationAttributes() map[string]schema.Attribute {
+	return map[string]schema.Attribute{
+		"id": schema.StringAttribute{
+			Description: "Unique identifier for this cache volume generation.",
+			Computed:    true,
+		},
+		"tag": schema.StringAttribute{
+			Description: "Volume tag name.",
+			Computed:    true,
+		},
+		"created_at": schema.StringAttribute{
+			Description: "RFC3339 creation timestamp.",
+			Computed:    true,
+		},
+		"destroyed_at": schema.StringAttribute{
+			Description: "RFC3339 destruction timestamp, if destroyed.",
+			Computed:    true,
+		},
+		"size_mb": schema.Int64Attribute{
+			Description: "Volume size in megabytes.",
+			Computed:    true,
+		},
+		"state": schema.StringAttribute{
+			Description: "Volume lifecycle state (e.g. STATE_IN_USE, STATE_AT_REST, STATE_EXPIRED, STATE_ABANDONED).",
+			Computed:    true,
+		},
+		"generation_reason": schema.StringAttribute{
+			Description: "Reason this cache volume generation was started.",
+			Computed:    true,
+		},
+		"attached_to": schema.StringAttribute{
+			Description: "Compute instance ID the volume was attached to.",
+			Computed:    true,
+		},
+		"attached_at": schema.StringAttribute{
+			Description: "RFC3339 timestamp when attached.",
+			Computed:    true,
+		},
+		"detached_at": schema.StringAttribute{
+			Description: "RFC3339 timestamp when detached.",
+			Computed:    true,
+		},
+		"used_mb_when_attached": schema.Int64Attribute{
+			Description: "Data used on volume when attached in megabytes.",
+			Computed:    true,
+		},
+		"used_mb_when_detached": schema.Int64Attribute{
+			Description: "Data used on volume when detached in megabytes.",
+			Computed:    true,
+		},
+	}
+}
+
+func mapAndSortCacheVolumeGenerations(rawGens []*computev1beta.CacheVolume) []CacheVolumeGenerationModel {
+	nonNil := make([]*computev1beta.CacheVolume, 0, len(rawGens))
+	for _, gen := range rawGens {
+		if gen != nil {
+			nonNil = append(nonNil, gen)
+		}
+	}
+
+	sort.Slice(nonNil, func(i, j int) bool {
+		ci := nonNil[i].GetMetadata().GetCreatedAt()
+		cj := nonNil[j].GetMetadata().GetCreatedAt()
+		if ci.GetSeconds() != cj.GetSeconds() {
+			return ci.GetSeconds() < cj.GetSeconds()
+		}
+		if ci.GetNanos() != cj.GetNanos() {
+			return ci.GetNanos() < cj.GetNanos()
+		}
+		return nonNil[i].GetId() < nonNil[j].GetId()
+	})
+
+	generations := make([]CacheVolumeGenerationModel, 0, len(nonNil))
+	for _, gen := range nonNil {
 		meta := gen.GetMetadata()
 		att := gen.GetAttachment()
 
@@ -248,16 +282,5 @@ func (d *cacheVolumeSummaryDataSource) Read(ctx context.Context, req datasource.
 		generations = append(generations, genModel)
 	}
 
-	sort.Slice(generations, func(i, j int) bool {
-		caI := generations[i].CreatedAt.ValueString()
-		caJ := generations[j].CreatedAt.ValueString()
-		if caI != caJ {
-			return caI < caJ
-		}
-		return generations[i].ID.ValueString() < generations[j].ID.ValueString()
-	})
-
-	state.Generations = generations
-
-	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	return generations
 }

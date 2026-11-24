@@ -19,14 +19,21 @@ import (
 	"testing"
 	"time"
 
+	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/buildkite/buildkitegrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/iam/v1beta/iamv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/gradle/v1beta/gradlev1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/httpcache/v1beta/httpcachev1betagrpc"
+	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/network/v1beta/networkv1betagrpc"
+	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/vault/v1beta/vaultv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/private/sessions/sessionsv1betagrpc"
+	buildkitepb "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/buildkite"
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
 	gradlev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/gradle/v1beta"
 	httpcachev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/httpcache/v1beta"
+	networkv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/network/v1beta"
+	vaultv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/vault/v1beta"
 	sessions "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/private/sessions"
+	stdlib "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/stdlib"
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
 	"github.com/bsuv/terraform-provider-namespace/internal/testutil"
 	"google.golang.org/grpc"
@@ -120,6 +127,7 @@ func setupRedactionServer(t *testing.T) (*testRedactionFixture, func()) {
 	iamv1betagrpc.RegisterTenantServiceServer(grpcSrv, mockSrv.Tenant)
 	gradlev1betagrpc.RegisterGradleCacheServiceServer(grpcSrv, mockSrv.GradleCache)
 	httpcachev1betagrpc.RegisterHttpCacheServiceServer(grpcSrv, mockSrv.HttpCache)
+	vaultv1betagrpc.RegisterVaultServiceServer(grpcSrv, mockSrv.Vault)
 	sessionsv1betagrpc.RegisterUserSessionsServiceServer(grpcSrv, mockSessions)
 
 	mockSrv.Token.IssueTenantTokenFunc = func(ctx context.Context, req *iamv1beta.IssueTenantTokenRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
@@ -822,5 +830,409 @@ func TestSynchronizedRedactingWriter_DirectWrites(t *testing.T) {
 	}
 	if !strings.Contains(captured, "[REDACTED PASSWORD]") {
 		t.Fatalf("Expected '[REDACTED PASSWORD]' in captured direct writes")
+	}
+}
+
+// TestGRPCDebugLogging_VaultSecretPayloadsRedactedAndLabelsPreserved verifies that Vault
+// CreateObjectRequest.Value, UpdateObjectRequest.NewValue, and DescribeObjectResponse.Value
+// are redacted in NS_GRPC_DEBUG logs via non-mutating proto.Clone without corrupting
+// stdlib.Label.Value fields or mutating live RPC payloads.
+func TestGRPCDebugLogging_VaultSecretPayloadsRedactedAndLabelsPreserved(t *testing.T) {
+	fix, cleanup := setupRedactionServer(t)
+	defer cleanup()
+
+	var serverSeenCreateValue string
+	var serverSeenUpdateNewValue string
+
+	fix.srv.Vault.CreateObjectFunc = func(ctx context.Context, req *vaultv1beta.CreateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error) {
+		serverSeenCreateValue = req.GetValue()
+		return &vaultv1beta.VaultObjectMetadata{
+			ObjectId:    "obj-1",
+			Description: req.GetDescription(),
+			Version:     "v1",
+			Labels:      req.GetLabels(),
+		}, nil
+	}
+	fix.srv.Vault.UpdateObjectFunc = func(ctx context.Context, req *vaultv1beta.UpdateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error) {
+		serverSeenUpdateNewValue = req.GetNewValue()
+		return &vaultv1beta.VaultObjectMetadata{
+			ObjectId: req.GetObjectId(),
+			Version:  "v2",
+		}, nil
+	}
+	fix.srv.Vault.DescribeObjectFunc = func(ctx context.Context, req *vaultv1beta.DescribeObjectRequest) (*vaultv1beta.DescribeObjectResponse, error) {
+		return &vaultv1beta.DescribeObjectResponse{
+			Metadata: &vaultv1beta.VaultObjectMetadata{
+				ObjectId:    req.GetObjectId(),
+				Description: "db password",
+				Version:     "v2",
+				Labels: []*stdlib.Label{
+					{Name: "env", Value: "production"},
+				},
+			},
+			Value: "opaque-vault-reveal-secret-789",
+			Previous: []*vaultv1beta.VaultObjectMetadata{
+				{
+					ObjectId: req.GetObjectId(),
+					Version:  "v1",
+					Labels: []*stdlib.Label{
+						{Name: "tier", Value: "gold"},
+					},
+				},
+			},
+		}, nil
+	}
+
+	logBuf := &safeBuffer{}
+	client.DebugWriterMutex.Lock()
+	origWriter := client.DebugWriter
+	origShowReq := client.DebugShowRequests
+	origShowResp := client.DebugShowResponses
+	client.DebugWriter = logBuf
+	client.DebugShowRequests = true
+	client.DebugShowResponses = true
+	client.DebugWriterMutex.Unlock()
+
+	t.Cleanup(func() {
+		client.DebugWriterMutex.Lock()
+		client.DebugWriter = origWriter
+		client.DebugShowRequests = origShowReq
+		client.DebugShowResponses = origShowResp
+		client.DebugWriterMutex.Unlock()
+	})
+
+	conn := dialTestConn(t, fix.lis)
+	vaultCli := vaultv1betagrpc.NewVaultServiceClient(conn)
+
+	ctx := context.Background()
+	createReq := &vaultv1beta.CreateObjectRequest{
+		Description: "db password",
+		Value:       "opaque-vault-create-secret-123",
+		Revealable:  true,
+		Labels:      []*stdlib.Label{{Name: "env", Value: "production"}},
+	}
+	if _, err := vaultCli.CreateObject(ctx, createReq); err != nil {
+		t.Fatalf("CreateObject failed: %v", err)
+	}
+
+	updateReq := &vaultv1beta.UpdateObjectRequest{
+		ObjectId:         "obj-1",
+		NewValue:         "opaque-vault-update-secret-456",
+		IfVersionMatches: "v1",
+	}
+	if _, err := vaultCli.UpdateObject(ctx, updateReq); err != nil {
+		t.Fatalf("UpdateObject failed: %v", err)
+	}
+
+	descResp, err := vaultCli.DescribeObject(ctx, &vaultv1beta.DescribeObjectRequest{ObjectId: "obj-1"})
+	if err != nil {
+		t.Fatalf("DescribeObject failed: %v", err)
+	}
+
+	// Verify live structs sent to server / returned to caller were NOT mutated
+	if serverSeenCreateValue != "opaque-vault-create-secret-123" || createReq.Value != "opaque-vault-create-secret-123" {
+		t.Fatalf("CreateObjectRequest.Value was mutated: server=%q client=%q", serverSeenCreateValue, createReq.Value)
+	}
+	if serverSeenUpdateNewValue != "opaque-vault-update-secret-456" || updateReq.NewValue != "opaque-vault-update-secret-456" {
+		t.Fatalf("UpdateObjectRequest.NewValue was mutated: server=%q client=%q", serverSeenUpdateNewValue, updateReq.NewValue)
+	}
+	if descResp.GetValue() != "opaque-vault-reveal-secret-789" {
+		t.Fatalf("DescribeObjectResponse.Value was mutated: got %q", descResp.GetValue())
+	}
+
+	logs := logBuf.String()
+	for _, secret := range []string{
+		"opaque-vault-create-secret-123",
+		"opaque-vault-update-secret-456",
+		"opaque-vault-reveal-secret-789",
+	} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("SECURITY LEAK: Vault secret %q appeared in NS_GRPC_DEBUG logs:\n%s", secret, logs)
+		}
+	}
+
+	for _, want := range []string{
+		"[DEBUG] Payload:",
+		"[DEBUG] Response Payload:",
+		`"[REDACTED SECRET]"`,
+		`"description":"db password"`,
+		`"name":"env"`,
+		`"value":"production"`,
+		`"name":"tier"`,
+		`"value":"gold"`,
+		`"object_id":"obj-1"`,
+		`"if_version_matches":"v1"`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("expected %q in Vault debug logs, got:\n%s", want, logs)
+		}
+	}
+}
+
+func TestRedactingUnaryInterceptor_BuildkiteUpdateQueueAndListQueues_RedactsOTelSecrets(t *testing.T) {
+	origRTS := client.RequireTransportSecurity
+	client.RequireTransportSecurity = false
+	t.Cleanup(func() {
+		client.RequireTransportSecurity = origRTS
+	})
+
+	reqPlain := "otel_req_" + "hdr_secret_98765"
+	reqStatic := "otel_req_" + "static_secret_54321"
+	respGetPlain := "otel_get_" + "hdr_secret_11111"
+	respGetStatic := "otel_get_" + "static_secret_22222"
+	respListPlain := "otel_list_" + "hdr_secret_33333"
+	respListStatic := "otel_list_" + "static_secret_44444"
+
+	srv := testutil.NewMockServer()
+	var seenReqPlain, seenReqStatic string
+	srv.Queue.UpdateQueueFunc = func(ctx context.Context, req *buildkitepb.UpdateQueueRequest) (*buildkitepb.QueueResponse, error) {
+		hdrs := req.GetSettings().GetOpenTelemetrySettings().GetHeaders()
+		if len(hdrs) >= 2 {
+			seenReqPlain = hdrs[0].GetValue()
+			seenReqStatic = hdrs[1].GetValueFrom().GetStatic()
+		}
+		return &buildkitepb.QueueResponse{
+			Queue: &buildkitepb.BuildkiteQueue{
+				Id:        req.GetQueueId(),
+				QueueName: "default",
+				Cluster:   "ci",
+				Settings: &buildkitepb.QueueSettings{
+					OpenTelemetrySettings: &buildkitepb.OpenTelemetrySettings{
+						OtlpEndpoint: "https://otel.example.com:4317",
+						Headers: []*stdlib.HttpHeader{
+							{Name: "Authorization", Value: respGetPlain},
+							{Name: "X-Api-Key", ValueFrom: &stdlib.ResolvableValue{Static: respGetStatic}},
+						},
+					},
+				},
+			},
+		}, nil
+	}
+	srv.Queue.ListQueuesFunc = func(ctx context.Context, req *buildkitepb.ListQueuesRequest) (*buildkitepb.ListQueuesResponse, error) {
+		return &buildkitepb.ListQueuesResponse{
+			Queues: []*buildkitepb.BuildkiteQueue{
+				{
+					Id:        "bkq_1",
+					QueueName: "q1",
+					Settings: &buildkitepb.QueueSettings{
+						OpenTelemetrySettings: &buildkitepb.OpenTelemetrySettings{
+							Headers: []*stdlib.HttpHeader{
+								{Name: "Authorization", Value: respListPlain},
+								{Name: "X-Api-Key", ValueFrom: &stdlib.ResolvableValue{Static: respListStatic}},
+							},
+						},
+					},
+				},
+			},
+		}, nil
+	}
+
+	lis := bufconn.Listen(1024 * 1024)
+	grpcSrv := grpc.NewServer()
+	buildkitegrpc.RegisterQueueServiceServer(grpcSrv, srv.Queue)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	t.Cleanup(func() {
+		grpcSrv.Stop()
+		_ = lis.Close()
+	})
+
+	logBuf := &safeBuffer{}
+	client.DebugWriterMutex.Lock()
+	origWriter := client.DebugWriter
+	origShowReq := client.DebugShowRequests
+	origShowResp := client.DebugShowResponses
+	client.DebugWriter = logBuf
+	client.DebugShowRequests = true
+	client.DebugShowResponses = true
+	client.DebugWriterMutex.Unlock()
+	t.Cleanup(func() {
+		client.DebugWriterMutex.Lock()
+		client.DebugWriter = origWriter
+		client.DebugShowRequests = origShowReq
+		client.DebugShowResponses = origShowResp
+		client.DebugWriterMutex.Unlock()
+	})
+
+	conn := dialTestConn(t, lis)
+	cli := buildkitegrpc.NewQueueServiceClient(conn)
+	ctx := context.Background()
+
+	updateReq := &buildkitepb.UpdateQueueRequest{
+		QueueId: "bkq_1",
+		Settings: &buildkitepb.QueueSettings{
+			OpenTelemetrySettings: &buildkitepb.OpenTelemetrySettings{
+				OtlpEndpoint: "https://otel.example.com:4317",
+				Headers: []*stdlib.HttpHeader{
+					{Name: "Authorization", Value: reqPlain},
+					{Name: "X-Api-Key", ValueFrom: &stdlib.ResolvableValue{Static: reqStatic}},
+					{Name: "X-Vault-Ref", ValueFrom: &stdlib.ResolvableValue{FromSecretId: "sec_ref1"}},
+				},
+			},
+		},
+	}
+	updateResp, err := cli.UpdateQueue(ctx, updateReq)
+	if err != nil {
+		t.Fatalf("UpdateQueue failed: %v", err)
+	}
+	listResp, err := cli.ListQueues(ctx, &buildkitepb.ListQueuesRequest{})
+	if err != nil {
+		t.Fatalf("ListQueues failed: %v", err)
+	}
+
+	// Ensure original request and response objects were not mutated.
+	if seenReqPlain != reqPlain || seenReqStatic != reqStatic {
+		t.Fatalf("server received mutated request secrets: got (%q, %q)", seenReqPlain, seenReqStatic)
+	}
+	if updateReq.GetSettings().GetOpenTelemetrySettings().GetHeaders()[0].GetValue() != reqPlain {
+		t.Fatalf("caller request was mutated")
+	}
+	if updateResp.GetQueue().GetSettings().GetOpenTelemetrySettings().GetHeaders()[0].GetValue() != respGetPlain {
+		t.Fatalf("caller UpdateQueue response was mutated")
+	}
+	if listResp.GetQueues()[0].GetSettings().GetOpenTelemetrySettings().GetHeaders()[0].GetValue() != respListPlain {
+		t.Fatalf("caller ListQueues response was mutated")
+	}
+
+	logs := logBuf.String()
+	for _, secret := range []string{reqPlain, reqStatic, respGetPlain, respGetStatic, respListPlain, respListStatic} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("SECURITY LEAK: Buildkite OTel secret %q appeared in NS_GRPC_DEBUG logs:\n%s", secret, logs)
+		}
+	}
+	if !strings.Contains(logs, `"[REDACTED SECRET]"`) {
+		t.Fatalf("expected [REDACTED SECRET] in Buildkite debug logs, got:\n%s", logs)
+	}
+	if !strings.Contains(logs, `"from_secret_id":"sec_ref1"`) {
+		t.Fatalf("expected non-secret from_secret_id to be preserved in Buildkite debug logs, got:\n%s", logs)
+	}
+}
+
+func TestRedactingUnaryInterceptor_NetworkEgressPolicies_RedactsInjectSecrets(t *testing.T) {
+	origRTS := client.RequireTransportSecurity
+	client.RequireTransportSecurity = false
+	t.Cleanup(func() {
+		client.RequireTransportSecurity = origRTS
+	})
+
+	getInjectVal := "egress_get_" + "inject_secret_11111"
+	getEpVal := "egress_get_" + "ep_hdr_secret_22222"
+	getEpStatic := "egress_get_" + "ep_static_secret_33333"
+	listInjectVal := "egress_list_" + "inject_secret_44444"
+	listEpVal := "egress_list_" + "ep_hdr_secret_55555"
+	listEpStatic := "egress_list_" + "ep_static_secret_66666"
+
+	srv := testutil.NewMockServer()
+	srv.EgressPolicy.GetEgressPolicyFunc = func(ctx context.Context, req *networkv1beta.GetEgressPolicyRequest) (*networkv1beta.GetEgressPolicyResponse, error) {
+		return &networkv1beta.GetEgressPolicyResponse{
+			Revision: 1,
+			Policy: &networkv1beta.EgressPolicy{
+				Tag: "pol-1",
+				Spec: &networkv1beta.EgressPolicySpec{
+					Rules: []*networkv1beta.EgressPolicySpec_Rule{
+						{
+							Op: networkv1beta.EgressPolicySpec_Rule_INJECT,
+							Inject: &networkv1beta.EgressPolicySpec_InjectOpts{
+								HeaderName: "X-Injected",
+								Value:      getInjectVal,
+								FromEndpoint: &networkv1beta.EgressPolicySpec_InjectOpts_FromEndpoint{
+									Url: "https://auth.internal.example/token",
+									Headers: []*stdlib.HttpHeader{
+										{Name: "Authorization", Value: getEpVal},
+										{Name: "X-Static", ValueFrom: &stdlib.ResolvableValue{Static: getEpStatic}},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}, nil
+	}
+	srv.EgressPolicy.ListEgressPoliciesFunc = func(ctx context.Context, req *networkv1beta.ListEgressPoliciesRequest) (*networkv1beta.ListEgressPoliciesResponse, error) {
+		return &networkv1beta.ListEgressPoliciesResponse{
+			Policies: []*networkv1beta.ListEgressPoliciesResponse_EgressPolicyEntry{
+				{
+					Revision: 2,
+					Policy: &networkv1beta.EgressPolicy{
+						Tag: "pol-2",
+						Spec: &networkv1beta.EgressPolicySpec{
+							Rules: []*networkv1beta.EgressPolicySpec_Rule{
+								{
+									Op: networkv1beta.EgressPolicySpec_Rule_INJECT,
+									Inject: &networkv1beta.EgressPolicySpec_InjectOpts{
+										HeaderName: "X-Injected-2",
+										Value:      listInjectVal,
+										FromEndpoint: &networkv1beta.EgressPolicySpec_InjectOpts_FromEndpoint{
+											Url: "https://auth2.internal.example/token",
+											Headers: []*stdlib.HttpHeader{
+												{Name: "Authorization", Value: listEpVal},
+												{Name: "X-Static", ValueFrom: &stdlib.ResolvableValue{Static: listEpStatic}},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}, nil
+	}
+
+	lis := bufconn.Listen(1024 * 1024)
+	grpcSrv := grpc.NewServer()
+	networkv1betagrpc.RegisterEgressPolicyServiceServer(grpcSrv, srv.EgressPolicy)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	t.Cleanup(func() {
+		grpcSrv.Stop()
+		_ = lis.Close()
+	})
+
+	logBuf := &safeBuffer{}
+	client.DebugWriterMutex.Lock()
+	origWriter := client.DebugWriter
+	origShowReq := client.DebugShowRequests
+	origShowResp := client.DebugShowResponses
+	client.DebugWriter = logBuf
+	client.DebugShowRequests = true
+	client.DebugShowResponses = true
+	client.DebugWriterMutex.Unlock()
+	t.Cleanup(func() {
+		client.DebugWriterMutex.Lock()
+		client.DebugWriter = origWriter
+		client.DebugShowRequests = origShowReq
+		client.DebugShowResponses = origShowResp
+		client.DebugWriterMutex.Unlock()
+	})
+
+	conn := dialTestConn(t, lis)
+	cli := networkv1betagrpc.NewEgressPolicyServiceClient(conn)
+	ctx := context.Background()
+
+	getResp, err := cli.GetEgressPolicy(ctx, &networkv1beta.GetEgressPolicyRequest{Tag: "pol-1"})
+	if err != nil {
+		t.Fatalf("GetEgressPolicy failed: %v", err)
+	}
+	listResp, err := cli.ListEgressPolicies(ctx, &networkv1beta.ListEgressPoliciesRequest{})
+	if err != nil {
+		t.Fatalf("ListEgressPolicies failed: %v", err)
+	}
+
+	// Ensure caller responses were not mutated.
+	if getResp.GetPolicy().GetSpec().GetRules()[0].GetInject().GetValue() != getInjectVal {
+		t.Fatalf("caller GetEgressPolicy response was mutated")
+	}
+	if listResp.GetPolicies()[0].GetPolicy().GetSpec().GetRules()[0].GetInject().GetValue() != listInjectVal {
+		t.Fatalf("caller ListEgressPolicies response was mutated")
+	}
+
+	logs := logBuf.String()
+	for _, secret := range []string{getInjectVal, getEpVal, getEpStatic, listInjectVal, listEpVal, listEpStatic} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("SECURITY LEAK: Network Egress secret %q appeared in NS_GRPC_DEBUG logs:\n%s", secret, logs)
+		}
+	}
+	if !strings.Contains(logs, `"[REDACTED SECRET]"`) {
+		t.Fatalf("expected [REDACTED SECRET] in EgressPolicy debug logs, got:\n%s", logs)
 	}
 }

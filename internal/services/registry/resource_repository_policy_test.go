@@ -916,3 +916,41 @@ func TestRepositoryPolicyResource_InheritanceVerification(t *testing.T) {
 		t.Errorf("expected default policy duration 24h, got %v", defResp.DefaultExpiration.AsDuration())
 	}
 }
+
+type stubNilRepositoryPolicyClient struct {
+	registry.ServiceClient
+}
+
+func (s *stubNilRepositoryPolicyClient) GetRepositoryPolicy(context.Context, *registryv1beta.GetRepositoryPolicyRequest) (*registryv1beta.GetRepositoryPolicyResponse, error) {
+	return nil, nil
+}
+
+func TestRepositoryPolicyResource_NilGetRepositoryPolicyResponse(t *testing.T) {
+	ctx := context.Background()
+	r := registry.NewRepositoryPolicyResourceWithClient(&stubNilRepositoryPolicyClient{})
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+
+	stateModel := registry.RepositoryPolicyResourceModel{
+		ID:                    types.StringValue("api-service"),
+		Repository:            types.StringValue("api-service"),
+		Revision:              types.Int64Value(1),
+		Expiration:            types.StringValue("24h"),
+		ExpirationEnforcement: types.StringValue("EXPIRATION_ENFORCEMENT_ENFORCE"),
+	}
+	state := tfsdk.State{Schema: schemaResp.Schema}
+	_ = state.Set(ctx, &stateModel)
+
+	readResp := &resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, readResp)
+	if !readResp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on nil GetRepositoryPolicy response in Read, got none")
+	}
+
+	importR := r.(resource.ResourceWithImportState)
+	impResp := &resource.ImportStateResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	importR.ImportState(ctx, resource.ImportStateRequest{ID: "api-service"}, impResp)
+	if !impResp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on nil GetRepositoryPolicy response in ImportState, got none")
+	}
+}

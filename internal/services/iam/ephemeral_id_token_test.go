@@ -301,3 +301,51 @@ func TestIDTokenEphemeralResource_Open_UnconfiguredClient(t *testing.T) {
 		t.Fatalf("expected error for unconfigured client")
 	}
 }
+
+func TestIDTokenEphemeralResource_Open_NilAndEmptyResponseErrors(t *testing.T) {
+	ctx := context.Background()
+
+	run := func(t *testing.T, r ephemeral.EphemeralResource) {
+		t.Helper()
+		var schemaResp ephemeral.SchemaResponse
+		r.Schema(ctx, ephemeral.SchemaRequest{}, &schemaResp)
+		inputModel := iam.IDTokenEphemeralModel{
+			Audience: types.StringValue("https://app.example.com"),
+			IDToken:  types.StringNull(),
+		}
+		st := tfsdk.State{Schema: schemaResp.Schema}
+		if diags := st.Set(ctx, &inputModel); diags.HasError() {
+			t.Fatalf("set config: %v", diags)
+		}
+		var openResp ephemeral.OpenResponse
+		openResp.Result = tfsdk.EphemeralResultData{Schema: schemaResp.Schema}
+		r.Open(ctx, ephemeral.OpenRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: st.Raw}}, &openResp)
+		if !openResp.Diagnostics.HasError() {
+			t.Fatal("expected error diagnostic on nil/empty response, got none")
+		}
+		if !openResp.Result.Raw.IsNull() {
+			t.Fatalf("expected unset Result on error, got %v", openResp.Result.Raw)
+		}
+	}
+
+	t.Run("nil_response_in_process", func(t *testing.T) {
+		run(t, iam.NewIDTokenEphemeralResourceWithClient(&nilIAMResponseStub{}))
+	})
+
+	for _, tc := range []struct {
+		name string
+		tok  string
+	}{
+		{"empty_response", ""},
+		{"whitespace_response", "  \t "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testutil.NewMockServer()
+			srv.Token.IssueIdTokenFunc = func(ctx context.Context, req *iamv1beta.IssueIdTokenRequest) (*iamv1beta.IssueIdTokenResponse, error) {
+				return &iamv1beta.IssueIdTokenResponse{IdToken: tc.tok}, nil
+			}
+			r, _ := setupTestIDTokenEphemeralResource(t, srv)
+			run(t, r)
+		})
+	}
+}

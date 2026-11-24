@@ -7,13 +7,23 @@ import (
 	"testing"
 	"time"
 
+	buildkitegrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/buildkite/buildkitegrpc"
+	computev1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/compute/v1beta/computev1betagrpc"
 	githubv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/github/v1beta/githubv1betagrpc"
 	iamv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/iam/v1beta/iamv1betagrpc"
+	bazelv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/bazel/v1beta/bazelv1betagrpc"
+	networkv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/network/v1beta/networkv1betagrpc"
 	registryv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/registry/v1beta/registryv1betagrpc"
+	vaultv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/vault/v1beta/vaultv1betagrpc"
 
+	buildkite "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/buildkite"
+	computev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/compute/v1beta"
 	githubv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/github/v1beta"
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
+	bazelv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/bazel/v1beta"
+	networkv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/network/v1beta"
 	registryv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/registry/v1beta"
+	vaultv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/vault/v1beta"
 	stdlib "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/stdlib"
 
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
@@ -809,5 +819,289 @@ func TestMockServer_EnableStatefulImages_ProtoSemantics(t *testing.T) {
 	_, err = reg.GetImage(ctx, &registryv1beta.GetImageRequest{Repository: "app/svc", Reference: "missing"})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("expected NotFound for missing ref, got %v", err)
+	}
+}
+
+func TestMockServer_NewServicesAndHooks_UnimplementedAndConcurrent(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Verify all 4 new services + 12 new hooks return codes.Unimplemented when nil
+	unimplSrv := testutil.NewMockServer()
+	unimplSrv.Start()
+	defer unimplSrv.Stop()
+
+	conn, err := grpc.NewClient(
+		"passthrough:///bufnet",
+		unimplSrv.DialOption(),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("failed to dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	queueC := buildkitegrpc.NewQueueServiceClient(conn)
+	egressC := networkv1betagrpc.NewEgressPolicyServiceClient(conn)
+	bazelC := bazelv1betagrpc.NewBazelServiceClient(conn)
+	usageC := computev1betagrpc.NewUsageServiceClient(conn)
+	tenantC := iamv1betagrpc.NewTenantServiceClient(conn)
+	tokenC := iamv1betagrpc.NewTokenServiceClient(conn)
+	regC := registryv1betagrpc.NewContainerRegistryServiceClient(conn)
+	storageC := computev1betagrpc.NewStorageServiceClient(conn)
+	vaultC := vaultv1betagrpc.NewVaultServiceClient(conn)
+
+	_, err = queueC.GetQueue(ctx, &buildkite.GetQueueRequest{})
+	assertUnimplemented(t, "Queue.GetQueue", err)
+	_, err = queueC.ListQueues(ctx, &buildkite.ListQueuesRequest{})
+	assertUnimplemented(t, "Queue.ListQueues", err)
+	_, err = queueC.UpdateQueue(ctx, &buildkite.UpdateQueueRequest{})
+	assertUnimplemented(t, "Queue.UpdateQueue", err)
+
+	_, err = egressC.GetEgressPolicy(ctx, &networkv1beta.GetEgressPolicyRequest{})
+	assertUnimplemented(t, "EgressPolicy.GetEgressPolicy", err)
+	_, err = egressC.ListEgressPolicies(ctx, &networkv1beta.ListEgressPoliciesRequest{})
+	assertUnimplemented(t, "EgressPolicy.ListEgressPolicies", err)
+
+	_, err = bazelC.EnsureCluster(ctx, &bazelv1beta.EnsureClusterRequest{})
+	assertUnimplemented(t, "Bazel.EnsureCluster", err)
+	_, err = bazelC.EnsureStorageCluster(ctx, &bazelv1beta.EnsureStorageClusterRequest{})
+	assertUnimplemented(t, "Bazel.EnsureStorageCluster", err)
+
+	_, err = usageC.GetConcurrency(ctx, &computev1beta.GetConcurrencyRequest{})
+	assertUnimplemented(t, "Usage.GetConcurrency", err)
+
+	_, err = tenantC.ExchangeTenantTokenForClientCert(ctx, &iamv1beta.ExchangeTenantTokenForClientCertRequest{})
+	assertUnimplemented(t, "Tenant.ExchangeTenantTokenForClientCert", err)
+	_, err = tokenC.IssueTenantTokenWithOIDC(ctx, &iamv1beta.IssueTenantTokenWithOIDCRequest{})
+	assertUnimplemented(t, "Token.IssueTenantTokenWithOIDC", err)
+	_, err = tokenC.ListRevokableTokens(ctx, &iamv1beta.ListRevokableTokensRequest{})
+	assertUnimplemented(t, "Token.ListRevokableTokens", err)
+
+	_, err = regC.ListRepositories(ctx, &registryv1beta.ListRepositoriesRequest{})
+	assertUnimplemented(t, "Registry.ListRepositories", err)
+	_, err = regC.ListTags(ctx, &registryv1beta.ListTagsRequest{})
+	assertUnimplemented(t, "Registry.ListTags", err)
+
+	_, err = storageC.ListPersistentVolumes(ctx, &computev1beta.ListPersistentVolumesRequest{})
+	assertUnimplemented(t, "Storage.ListPersistentVolumes", err)
+	_, err = storageC.ListPersistentVolumeSnapshots(ctx, &computev1beta.ListPersistentVolumeSnapshotsRequest{})
+	assertUnimplemented(t, "Storage.ListPersistentVolumeSnapshots", err)
+	_, err = storageC.DescribePersistentVolumeSnapshot(ctx, &computev1beta.DescribePersistentVolumeSnapshotRequest{})
+	assertUnimplemented(t, "Storage.DescribePersistentVolumeSnapshot", err)
+	_, err = storageC.ListVolumeTagSummaries(ctx, &computev1beta.ListVolumeTagSummariesRequest{})
+	assertUnimplemented(t, "Storage.ListVolumeTagSummaries", err)
+
+	_, err = vaultC.CreateObject(ctx, &vaultv1beta.CreateObjectRequest{})
+	assertUnimplemented(t, "Vault.CreateObject", err)
+	_, err = vaultC.UpdateObject(ctx, &vaultv1beta.UpdateObjectRequest{})
+	assertUnimplemented(t, "Vault.UpdateObject", err)
+	_, err = vaultC.DeleteObject(ctx, &vaultv1beta.DeleteObjectRequest{})
+	assertUnimplemented(t, "Vault.DeleteObject", err)
+
+	// 2. Verify all 20 new RPC hooks dispatch concurrently under -race when configured
+	srv := testutil.NewMockServer()
+	srv.Queue.GetQueueFunc = func(ctx context.Context, req *buildkite.GetQueueRequest) (*buildkite.QueueResponse, error) {
+		return &buildkite.QueueResponse{Queue: &buildkite.BuildkiteQueue{Id: req.GetQueueId()}}, nil
+	}
+	srv.Queue.ListQueuesFunc = func(ctx context.Context, req *buildkite.ListQueuesRequest) (*buildkite.ListQueuesResponse, error) {
+		return &buildkite.ListQueuesResponse{Queues: []*buildkite.BuildkiteQueue{{Id: "q1"}}}, nil
+	}
+	srv.Queue.UpdateQueueFunc = func(ctx context.Context, req *buildkite.UpdateQueueRequest) (*buildkite.QueueResponse, error) {
+		return &buildkite.QueueResponse{Queue: &buildkite.BuildkiteQueue{Id: req.GetQueueId(), Settings: req.GetSettings()}}, nil
+	}
+	srv.EgressPolicy.GetEgressPolicyFunc = func(ctx context.Context, req *networkv1beta.GetEgressPolicyRequest) (*networkv1beta.GetEgressPolicyResponse, error) {
+		return &networkv1beta.GetEgressPolicyResponse{Policy: &networkv1beta.EgressPolicy{Tag: req.GetTag()}}, nil
+	}
+	srv.EgressPolicy.ListEgressPoliciesFunc = func(ctx context.Context, req *networkv1beta.ListEgressPoliciesRequest) (*networkv1beta.ListEgressPoliciesResponse, error) {
+		return &networkv1beta.ListEgressPoliciesResponse{Policies: []*networkv1beta.ListEgressPoliciesResponse_EgressPolicyEntry{{Policy: &networkv1beta.EgressPolicy{Tag: "t"}}}}, nil
+	}
+	srv.Bazel.EnsureClusterFunc = func(ctx context.Context, req *bazelv1beta.EnsureClusterRequest) (*bazelv1beta.EnsureClusterResponse, error) {
+		return &bazelv1beta.EnsureClusterResponse{SchedulerEndpoint: "rbe.example:443"}, nil
+	}
+	srv.Bazel.EnsureStorageClusterFunc = func(ctx context.Context, req *bazelv1beta.EnsureStorageClusterRequest) (*bazelv1beta.EnsureStorageClusterResponse, error) {
+		return &bazelv1beta.EnsureStorageClusterResponse{StorageEndpoint: "cas.example:443"}, nil
+	}
+	srv.Usage.GetConcurrencyFunc = func(ctx context.Context, req *computev1beta.GetConcurrencyRequest) (*computev1beta.GetConcurrencyResponse, error) {
+		return &computev1beta.GetConcurrencyResponse{Concurrency: []*computev1beta.PlatformConcurrency{{Name: "Linux"}}}, nil
+	}
+	srv.Tenant.ExchangeTenantTokenForClientCertFunc = func(ctx context.Context, req *iamv1beta.ExchangeTenantTokenForClientCertRequest) (*iamv1beta.ExchangeTenantTokenForClientCertResponse, error) {
+		return &iamv1beta.ExchangeTenantTokenForClientCertResponse{ClientCertificatePem: "CERT"}, nil
+	}
+	srv.Token.IssueTenantTokenWithOIDCFunc = func(ctx context.Context, req *iamv1beta.IssueTenantTokenWithOIDCRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
+		return &iamv1beta.IssueTenantTokenResponse{BearerToken: "nsct_ok"}, nil
+	}
+	srv.Token.ListRevokableTokensFunc = func(ctx context.Context, req *iamv1beta.ListRevokableTokensRequest) (*iamv1beta.ListRevokableTokensResponse, error) {
+		return &iamv1beta.ListRevokableTokensResponse{Tokens: []*iamv1beta.RevokableToken{{TokenId: "tok_1"}}}, nil
+	}
+	srv.Registry.ListRepositoriesFunc = func(ctx context.Context, req *registryv1beta.ListRepositoriesRequest) (*registryv1beta.ListRepositoriesResponse, error) {
+		return &registryv1beta.ListRepositoriesResponse{Repositories: []*registryv1beta.Repository{{Name: "repo"}}}, nil
+	}
+	srv.Registry.ListTagsFunc = func(ctx context.Context, req *registryv1beta.ListTagsRequest) (*registryv1beta.ListTagsResponse, error) {
+		return &registryv1beta.ListTagsResponse{Tags: []*registryv1beta.Tag{{Tag: "v1"}}}, nil
+	}
+	srv.Storage.ListPersistentVolumesFunc = func(ctx context.Context, req *computev1beta.ListPersistentVolumesRequest) (*computev1beta.ListPersistentVolumesResponse, error) {
+		return &computev1beta.ListPersistentVolumesResponse{Volumes: []*computev1beta.PersistentVolume{{Id: "pv_1"}}}, nil
+	}
+	srv.Storage.ListPersistentVolumeSnapshotsFunc = func(ctx context.Context, req *computev1beta.ListPersistentVolumeSnapshotsRequest) (*computev1beta.ListPersistentVolumeSnapshotsResponse, error) {
+		return &computev1beta.ListPersistentVolumeSnapshotsResponse{Snapshots: []*computev1beta.PersistentVolumeSnapshot{{Id: "snap_1"}}}, nil
+	}
+	srv.Storage.DescribePersistentVolumeSnapshotFunc = func(ctx context.Context, req *computev1beta.DescribePersistentVolumeSnapshotRequest) (*computev1beta.DescribePersistentVolumeSnapshotResponse, error) {
+		return &computev1beta.DescribePersistentVolumeSnapshotResponse{Snapshot: &computev1beta.PersistentVolumeSnapshot{Id: req.GetId()}}, nil
+	}
+	srv.Storage.ListVolumeTagSummariesFunc = func(ctx context.Context, req *computev1beta.ListVolumeTagSummariesRequest) (*computev1beta.ListVolumeTagSummariesResponse, error) {
+		return &computev1beta.ListVolumeTagSummariesResponse{Summaries: []*computev1beta.TagSummary{{Tag: "tag_1"}}}, nil
+	}
+	srv.Vault.CreateObjectFunc = func(ctx context.Context, req *vaultv1beta.CreateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error) {
+		return &vaultv1beta.VaultObjectMetadata{ObjectId: "sec_1", Version: "v1"}, nil
+	}
+	srv.Vault.UpdateObjectFunc = func(ctx context.Context, req *vaultv1beta.UpdateObjectRequest) (*vaultv1beta.VaultObjectMetadata, error) {
+		return &vaultv1beta.VaultObjectMetadata{ObjectId: req.GetObjectId(), Version: "v2"}, nil
+	}
+	srv.Vault.DeleteObjectFunc = func(ctx context.Context, req *vaultv1beta.DeleteObjectRequest) (*emptypb.Empty, error) {
+		return &emptypb.Empty{}, nil
+	}
+
+	srv.Start()
+	defer srv.Stop()
+
+	conn2, err := grpc.NewClient("passthrough:///bufnet", srv.DialOption(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatalf("failed to dial: %v", err)
+	}
+	defer func() { _ = conn2.Close() }()
+
+	qc2 := buildkitegrpc.NewQueueServiceClient(conn2)
+	ec2 := networkv1betagrpc.NewEgressPolicyServiceClient(conn2)
+	bc2 := bazelv1betagrpc.NewBazelServiceClient(conn2)
+	uc2 := computev1betagrpc.NewUsageServiceClient(conn2)
+	tc2 := iamv1betagrpc.NewTenantServiceClient(conn2)
+	tok2 := iamv1betagrpc.NewTokenServiceClient(conn2)
+	rc2 := registryv1betagrpc.NewContainerRegistryServiceClient(conn2)
+	sc2 := computev1betagrpc.NewStorageServiceClient(conn2)
+	vc2 := vaultv1betagrpc.NewVaultServiceClient(conn2)
+
+	var wg sync.WaitGroup
+	for w := 0; w < 20; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			switch id % 20 {
+			case 0:
+				if r, e := qc2.GetQueue(ctx, &buildkite.GetQueueRequest{QueueId: "q1"}); e != nil || r.GetQueue().GetId() != "q1" {
+					t.Errorf("GetQueue: %v %v", r, e)
+				}
+			case 1:
+				if r, e := qc2.ListQueues(ctx, &buildkite.ListQueuesRequest{}); e != nil || len(r.GetQueues()) != 1 {
+					t.Errorf("ListQueues: %v %v", r, e)
+				}
+			case 2:
+				if r, e := qc2.UpdateQueue(ctx, &buildkite.UpdateQueueRequest{QueueId: "q1", Settings: &buildkite.QueueSettings{}}); e != nil || r.GetQueue().GetId() != "q1" {
+					t.Errorf("UpdateQueue: %v %v", r, e)
+				}
+			case 3:
+				if r, e := ec2.GetEgressPolicy(ctx, &networkv1beta.GetEgressPolicyRequest{Tag: "t"}); e != nil || r.GetPolicy().GetTag() != "t" {
+					t.Errorf("GetEgressPolicy: %v %v", r, e)
+				}
+			case 4:
+				if r, e := ec2.ListEgressPolicies(ctx, &networkv1beta.ListEgressPoliciesRequest{}); e != nil || len(r.GetPolicies()) != 1 {
+					t.Errorf("ListEgressPolicies: %v %v", r, e)
+				}
+			case 5:
+				if r, e := bc2.EnsureCluster(ctx, &bazelv1beta.EnsureClusterRequest{}); e != nil || r.GetSchedulerEndpoint() != "rbe.example:443" {
+					t.Errorf("EnsureCluster: %v %v", r, e)
+				}
+			case 6:
+				if r, e := bc2.EnsureStorageCluster(ctx, &bazelv1beta.EnsureStorageClusterRequest{}); e != nil || r.GetStorageEndpoint() != "cas.example:443" {
+					t.Errorf("EnsureStorageCluster: %v %v", r, e)
+				}
+			case 7:
+				if r, e := uc2.GetConcurrency(ctx, &computev1beta.GetConcurrencyRequest{}); e != nil || len(r.GetConcurrency()) != 1 {
+					t.Errorf("GetConcurrency: %v %v", r, e)
+				}
+			case 8:
+				if r, e := tc2.ExchangeTenantTokenForClientCert(ctx, &iamv1beta.ExchangeTenantTokenForClientCertRequest{}); e != nil || r.GetClientCertificatePem() != "CERT" {
+					t.Errorf("ExchangeTenantTokenForClientCert: %v %v", r, e)
+				}
+			case 9:
+				if r, e := tok2.IssueTenantTokenWithOIDC(ctx, &iamv1beta.IssueTenantTokenWithOIDCRequest{}); e != nil || r.GetBearerToken() != "nsct_ok" {
+					t.Errorf("IssueTenantTokenWithOIDC: %v %v", r, e)
+				}
+			case 10:
+				if r, e := tok2.ListRevokableTokens(ctx, &iamv1beta.ListRevokableTokensRequest{}); e != nil || len(r.GetTokens()) != 1 {
+					t.Errorf("ListRevokableTokens: %v %v", r, e)
+				}
+			case 11:
+				if r, e := rc2.ListRepositories(ctx, &registryv1beta.ListRepositoriesRequest{}); e != nil || len(r.GetRepositories()) != 1 {
+					t.Errorf("ListRepositories: %v %v", r, e)
+				}
+			case 12:
+				if r, e := rc2.ListTags(ctx, &registryv1beta.ListTagsRequest{}); e != nil || len(r.GetTags()) != 1 {
+					t.Errorf("ListTags: %v %v", r, e)
+				}
+			case 13:
+				if r, e := sc2.ListPersistentVolumes(ctx, &computev1beta.ListPersistentVolumesRequest{}); e != nil || len(r.GetVolumes()) != 1 {
+					t.Errorf("ListPersistentVolumes: %v %v", r, e)
+				}
+			case 14:
+				if r, e := sc2.ListPersistentVolumeSnapshots(ctx, &computev1beta.ListPersistentVolumeSnapshotsRequest{}); e != nil || len(r.GetSnapshots()) != 1 {
+					t.Errorf("ListPersistentVolumeSnapshots: %v %v", r, e)
+				}
+			case 15:
+				if r, e := sc2.DescribePersistentVolumeSnapshot(ctx, &computev1beta.DescribePersistentVolumeSnapshotRequest{Id: "snap_1"}); e != nil || r.GetSnapshot().GetId() != "snap_1" {
+					t.Errorf("DescribePersistentVolumeSnapshot: %v %v", r, e)
+				}
+			case 16:
+				if r, e := sc2.ListVolumeTagSummaries(ctx, &computev1beta.ListVolumeTagSummariesRequest{}); e != nil || len(r.GetSummaries()) != 1 {
+					t.Errorf("ListVolumeTagSummaries: %v %v", r, e)
+				}
+			case 17:
+				if r, e := vc2.CreateObject(ctx, &vaultv1beta.CreateObjectRequest{}); e != nil || r.GetObjectId() != "sec_1" {
+					t.Errorf("CreateObject: %v %v", r, e)
+				}
+			case 18:
+				if r, e := vc2.UpdateObject(ctx, &vaultv1beta.UpdateObjectRequest{ObjectId: "sec_1"}); e != nil || r.GetVersion() != "v2" {
+					t.Errorf("UpdateObject: %v %v", r, e)
+				}
+			case 19:
+				if _, e := vc2.DeleteObject(ctx, &vaultv1beta.DeleteObjectRequest{ObjectId: "sec_1"}); e != nil {
+					t.Errorf("DeleteObject: %v", e)
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+}
+
+func TestNewTestClientWithConfig_And_DialOption(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Negative validation via NewTestClientConfig + client.New
+	srvErr := testutil.NewMockServer()
+	cfg := testutil.NewTestClientConfig(srvErr)
+	cfg.OIDCToken = "only-oidc"
+	if _, err := client.New(ctx, cfg); err == nil {
+		t.Fatal("expected partial OIDC config error from client.New")
+	}
+
+	// 2. End-to-end OIDC client via NewTestClientWithConfig
+	srv := testutil.NewMockServer()
+	srv.Token.IssueTenantTokenWithOIDCFunc = func(ctx context.Context, req *iamv1beta.IssueTenantTokenWithOIDCRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
+		return &iamv1beta.IssueTenantTokenResponse{BearerToken: "nsct_from_oidc_" + req.GetTenantId()}, nil
+	}
+	srv.Queue.GetQueueFunc = func(ctx context.Context, req *buildkite.GetQueueRequest) (*buildkite.QueueResponse, error) {
+		return &buildkite.QueueResponse{Queue: &buildkite.BuildkiteQueue{Id: req.GetQueueId()}}, nil
+	}
+
+	cl := testutil.NewTestClientWithConfig(t, srv, client.Config{
+		OIDCToken: "eyJ.oidc.tok",
+		TenantID:  "t_testutil",
+	})
+	qc, err := cl.QueueClient(ctx)
+	if err != nil {
+		t.Fatalf("QueueClient failed: %v", err)
+	}
+	resp, err := qc.GetQueue(ctx, &buildkite.GetQueueRequest{QueueId: "bkq_test"})
+	if err != nil || resp.GetQueue().GetId() != "bkq_test" {
+		t.Fatalf("GetQueue failed: resp=%v err=%v", resp, err)
 	}
 }

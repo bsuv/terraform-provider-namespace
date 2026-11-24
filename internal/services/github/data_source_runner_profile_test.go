@@ -463,3 +463,42 @@ func TestRunnerProfileDataSource_Read_CustomPermissionsAndWindows(t *testing.T) 
 		t.Errorf("expected instance_shape.os 'windows', got %q", shape.OS.ValueString())
 	}
 }
+
+func TestRunnerProfileDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Profile.ListProfilesFunc = func(ctx context.Context, req *emptypb.Empty) (*githubv1beta.ListProfilesResponse, error) {
+		return nil, status.Error(codes.NotFound, "profiles store missing")
+	}
+
+	d, schemaResp := setupTestDataSourceRunnerProfile(t, srv)
+	configModel := github.RunnerProfileDataSourceModel{
+		ID:                    types.StringNull(),
+		ProfileID:             types.StringValue("prof_123"),
+		Tag:                   types.StringNull(),
+		Version:               types.Int64Null(),
+		CreatedAt:             types.StringNull(),
+		UpdatedAt:             types.StringNull(),
+		OS:                    types.StringNull(),
+		Description:           types.StringNull(),
+		Emoji:                 types.StringNull(),
+		SwapSizeMB:            types.Int64Null(),
+		BuilderMode:           types.StringNull(),
+		AccessLevel:           types.StringNull(),
+		CustomPermissions:     types.ListNull(github.CustomPermissionObjectType),
+		ExperimentalFeatures:  types.ListNull(types.StringType),
+		InstanceShape:         types.ObjectNull(github.InstanceShapeAttrTypes),
+		CacheVolumeSettings:   types.ListNull(github.CacheVolumeSettingObjectType),
+		CustomRunnerImageSpec: types.ObjectNull(github.CustomRunnerImageSpecAttrTypes),
+		NetworkPolicy:         types.ObjectNull(github.NetworkPolicyAttrTypes),
+		CustomRunnerImages:    types.ListNull(github.CustomRunnerImageStatusObjectType),
+	}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &configModel)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic when ListProfiles returns NotFound")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
+	"github.com/bsuv/terraform-provider-namespace/internal/tfutil"
 )
 
 var (
@@ -100,20 +101,38 @@ func (d *tenantMembersDataSource) Configure(ctx context.Context, req datasource.
 }
 
 func (d *tenantMembersDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
-	membersResp, err := d.client.ListTenantMembers(ctx, &iamv1beta.ListTenantMembersRequest{})
-	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_tenant_members")
+	if d.client == nil {
+		resp.Diagnostics.AddError(
+			"Unconfigured Client",
+			"The provider client was not configured before reading the data source.",
+		)
 		return
 	}
 
-	members := make([]TenantMemberModel, 0, len(membersResp.Members))
-	for _, m := range membersResp.Members {
+	membersResp, err := d.client.ListTenantMembers(ctx, &iamv1beta.ListTenantMembersRequest{})
+	if err != nil {
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Tenant Members Not Found", "Failed to list tenant members: %s", err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_tenant_members") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Tenant Members Not Found", "Failed to list tenant members: %s", err.Error())
+		}
+		return
+	}
+
+	rawMembers := membersResp.GetMembers()
+	members := make([]TenantMemberModel, 0, len(rawMembers))
+	for _, m := range rawMembers {
+		if m == nil {
+			continue
+		}
 		members = append(members, TenantMemberModel{
-			UserID:    types.StringValue(m.UserId),
-			FirstName: types.StringValue(m.FirstName),
-			LastName:  types.StringValue(m.LastName),
-			Email:     types.StringValue(m.Email),
-			Role:      types.StringValue(m.Role.String()),
+			UserID:    types.StringValue(m.GetUserId()),
+			FirstName: types.StringValue(m.GetFirstName()),
+			LastName:  types.StringValue(m.GetLastName()),
+			Email:     types.StringValue(m.GetEmail()),
+			Role:      types.StringValue(m.GetRole().String()),
 		})
 	}
 

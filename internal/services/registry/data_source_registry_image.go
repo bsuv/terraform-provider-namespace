@@ -132,6 +132,11 @@ func (d *registryImageDataSource) Read(ctx context.Context, req datasource.ReadR
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	repo := config.Repository.ValueString()
 	ref := config.Reference.ValueString()
 

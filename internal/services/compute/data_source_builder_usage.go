@@ -196,6 +196,11 @@ func (d *builderUsageDataSource) Read(ctx context.Context, req datasource.ReadRe
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	startStr := config.PeriodStart.ValueString()
 	if startStr == "" {
 		resp.Diagnostics.AddError("Missing Required Parameter", "`period_start` is required.")
@@ -248,7 +253,13 @@ func (d *builderUsageDataSource) Read(ctx context.Context, req datasource.ReadRe
 
 	rpcResp, err := d.client.GetBuilderUsage(ctx, rpcReq)
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_builder_usage")
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Builder Usage Not Found", "No builder usage found for period_start=%q: %s", startStr, err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_builder_usage") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Builder Usage Not Found", "No builder usage found for period_start=%q: %s", startStr, err.Error())
+		}
 		return
 	}
 

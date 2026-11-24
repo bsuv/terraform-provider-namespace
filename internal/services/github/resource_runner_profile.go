@@ -694,6 +694,11 @@ func (r *runnerProfileResource) Configure(ctx context.Context, req resource.Conf
 }
 
 func (r *runnerProfileResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before creating the resource.")
+		return
+	}
+
 	var plan RunnerProfileResourceModel
 	diags := req.Plan.Get(ctx, &plan)
 	resp.Diagnostics.Append(diags...)
@@ -730,6 +735,11 @@ func (r *runnerProfileResource) Create(ctx context.Context, req resource.CreateR
 }
 
 func (r *runnerProfileResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the resource.")
+		return
+	}
+
 	var state RunnerProfileResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -773,6 +783,11 @@ func (r *runnerProfileResource) Read(ctx context.Context, req resource.ReadReque
 }
 
 func (r *runnerProfileResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before updating the resource.")
+		return
+	}
+
 	var plan RunnerProfileResourceModel
 	var state RunnerProfileResourceModel
 
@@ -818,6 +833,11 @@ func (r *runnerProfileResource) Update(ctx context.Context, req resource.UpdateR
 }
 
 func (r *runnerProfileResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before deleting the resource.")
+		return
+	}
+
 	var state RunnerProfileResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -840,6 +860,11 @@ func (r *runnerProfileResource) Delete(ctx context.Context, req resource.DeleteR
 }
 
 func (r *runnerProfileResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before importing the resource.")
+		return
+	}
+
 	importID := req.ID
 	if importID == "" {
 		resp.Diagnostics.AddError("Invalid Import ID", "Profile ID or tag must be provided to import a runner profile")
@@ -848,6 +873,10 @@ func (r *runnerProfileResource) ImportState(ctx context.Context, req resource.Im
 
 	listResp, err := r.client.ListProfiles(ctx, &emptypb.Empty{})
 	if err != nil {
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Resource Not Found", "No runner profile found matching ID or tag %q", importID)
+			return
+		}
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_github_runner_profile")
 		return
 	}

@@ -17,7 +17,9 @@ import (
 	"time"
 	"unicode"
 
+	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/iam/v1beta/iamv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/private/sessions/sessionsv1betagrpc"
+	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
 	sessions "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/private/sessions"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -131,6 +133,8 @@ func parseClaims(raw string) (*TokenClaims, error) {
 type AuthConfig struct {
 	Token       string
 	TokenFile   string
+	OIDCToken   string
+	TenantID    string
 	IAMEndpoint string
 	Creds       credentials.TransportCredentials
 	DialOptions []grpc.DialOption
@@ -218,12 +222,14 @@ func (s *SessionTokenSource) IssueToken(ctx context.Context, minDuration time.Du
 		s.sessionsClient = sessionsv1betagrpc.NewUserSessionsServiceClient(conn)
 	}
 
-	dur := 2 * minDuration
-	if dur > time.Hour {
+	var dur time.Duration
+	if minDuration >= time.Hour/2 {
 		dur = time.Hour
-	}
-	if dur < time.Minute {
-		dur = time.Hour
+	} else {
+		dur = 2 * minDuration
+		if dur < time.Minute {
+			dur = time.Hour
+		}
 	}
 
 	res, err := ExecuteTokenIssuance(ctx, func(callCtx context.Context) (*sessions.IssueTenantTokenFromSessionResponse, error) {
@@ -258,6 +264,142 @@ func (s *SessionTokenSource) Close() error {
 		err := s.conn.Close()
 		s.conn = nil
 		s.sessionsClient = nil
+		return err
+	}
+	return nil
+}
+
+// OIDCTokenSource implements TokenSource for keyless OIDC token exchange against a specific IAM endpoint.
+// It caches the exchanged tenant bearer token in memory and re-exchanges via TokenService.IssueTenantTokenWithOIDC
+// when expired or within minDuration of expiry.
+type OIDCTokenSource struct {
+	mu           sync.Mutex
+	oidcToken    string
+	tenantID     string
+	iamEndpoint  string
+	creds        credentials.TransportCredentials
+	dialOpts     []grpc.DialOption
+	cachedToken  string
+	cachedExpiry time.Time
+	tokenClient  iamv1betagrpc.TokenServiceClient
+	conn         *grpc.ClientConn
+	nowFn        func() time.Time
+}
+
+// NewOIDCTokenSource creates a new OIDCTokenSource targeting the given IAM endpoint.
+func NewOIDCTokenSource(oidcToken, tenantID, iamEndpoint string, creds credentials.TransportCredentials, dialOpts ...grpc.DialOption) *OIDCTokenSource {
+	ep := strings.Trim(iamEndpoint, " ")
+	if strings.TrimSpace(iamEndpoint) == "" {
+		if envIAM := os.Getenv("NSC_IAM_ENDPOINT"); strings.TrimSpace(envIAM) != "" {
+			ep = strings.Trim(envIAM, " ")
+		} else {
+			ep = DefaultIAMEndpoint
+		}
+	}
+	if creds == nil {
+		creds = credentials.NewTLS(newDefaultTLSConfig())
+	}
+	var optsCopy []grpc.DialOption
+	if len(dialOpts) > 0 {
+		optsCopy = make([]grpc.DialOption, len(dialOpts))
+		copy(optsCopy, dialOpts)
+	}
+	return &OIDCTokenSource{
+		oidcToken:   strings.TrimSpace(oidcToken),
+		tenantID:    strings.TrimSpace(tenantID),
+		iamEndpoint: ep,
+		creds:       creds,
+		dialOpts:    optsCopy,
+		nowFn:       time.Now,
+	}
+}
+
+func (o *OIDCTokenSource) now() time.Time {
+	if o.nowFn != nil {
+		return o.nowFn()
+	}
+	return time.Now()
+}
+
+// IAMEndpoint returns the IAM endpoint configured for this OIDC token source.
+func (o *OIDCTokenSource) IAMEndpoint() string {
+	return o.iamEndpoint
+}
+
+// IssueToken exchanges the OIDC token for a tenant bearer token via TokenService.IssueTenantTokenWithOIDC.
+func (o *OIDCTokenSource) IssueToken(ctx context.Context, minDuration time.Duration, force bool) (string, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	if strings.TrimSpace(o.oidcToken) == "" {
+		return "", errors.New("empty OIDC token")
+	}
+	if strings.TrimSpace(o.tenantID) == "" {
+		return "", errors.New("empty tenant ID")
+	}
+
+	now := o.now()
+	if !force && o.cachedToken != "" && !o.cachedExpiry.IsZero() && now.Add(minDuration).Before(o.cachedExpiry) {
+		return o.cachedToken, nil
+	}
+
+	if o.tokenClient == nil {
+		conn, err := NewConnectionWithEndpointWithTransportCredentials(
+			ctx, o.iamEndpoint, nil, o.creds, o.dialOpts...,
+		)
+		if err != nil {
+			return "", fmt.Errorf("failed to connect to IAM endpoint %s: %w", o.iamEndpoint, err)
+		}
+		o.conn = conn
+		o.tokenClient = iamv1betagrpc.NewTokenServiceClient(conn)
+	}
+
+	var dur time.Duration
+	switch {
+	case minDuration <= 0, minDuration >= time.Hour/2:
+		dur = time.Hour
+	default:
+		dur = 2 * minDuration
+		if dur < time.Minute {
+			dur = time.Minute
+		}
+	}
+
+	res, err := ExecuteTokenIssuance(ctx, func(callCtx context.Context) (*iamv1beta.IssueTenantTokenResponse, error) {
+		return o.tokenClient.IssueTenantTokenWithOIDC(callCtx, &iamv1beta.IssueTenantTokenWithOIDCRequest{
+			TenantId:  o.tenantID,
+			OidcToken: o.oidcToken,
+			Duration:  durationpb.New(dur),
+		})
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to issue tenant token with OIDC at %s: %w", o.iamEndpoint, err)
+	}
+
+	tenantToken := strings.TrimSpace(res.GetBearerToken())
+	if tenantToken == "" {
+		return "", fmt.Errorf("IAM endpoint %s returned an empty bearer token", o.iamEndpoint)
+	}
+
+	o.cachedToken = tenantToken
+	if claims, err := ExtractClaims(tenantToken); err == nil && claims != nil && claims.ExpiresAt != nil {
+		o.cachedExpiry = claims.ExpiresAt.Time
+	} else {
+		o.cachedExpiry = o.now().Add(dur)
+	}
+
+	return o.cachedToken, nil
+}
+
+// Close closes the underlying gRPC connection if open.
+func (o *OIDCTokenSource) Close() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	if o.conn != nil {
+		err := o.conn.Close()
+		o.conn = nil
+		o.tokenClient = nil
 		return err
 	}
 	return nil
@@ -537,7 +679,7 @@ func loadDefaultTokenSourceWith(
 		return nil, fmt.Errorf("failed to inspect default user credential %q: %w", userTokenPath, err)
 	}
 
-	return nil, fmt.Errorf("no Namespace credentials found. Provide provider token/token_file, set NSC_TOKEN/NSC_TOKEN_FILE, or log in via `nsc login`")
+	return nil, fmt.Errorf("no Namespace credentials found. Provide provider token/token_file or oidc_token/tenant_id, set NSC_TOKEN/NSC_TOKEN_FILE or NSC_OIDC_TOKEN/NSC_TENANT_ID, or log in via `nsc login`")
 }
 
 func resolveInlineTokenSource(tok, iamEP string, creds credentials.TransportCredentials, dialOpts ...grpc.DialOption) TokenSource {
@@ -547,12 +689,14 @@ func resolveInlineTokenSource(tok, iamEP string, creds credentials.TransportCred
 	return StaticTokenSource{Token: tok}
 }
 
-// ResolveTokenSource resolves the active TokenSource using the deterministic precedence chain:
+// ResolveTokenSource resolves the active TokenSource using the deterministic 7-tier precedence chain:
 // 1. Provider configuration `token`
 // 2. Provider configuration `token_file`
-// 3. Environment variable `NSC_TOKEN`
-// 4. Environment variable `NSC_TOKEN_FILE`
-// 5. Fallback default credentials (workload token `/var/run/nsc/token.json` on Unix or `NSC_METADATA_DIR\token.json` / `%ProgramData%\Namespace\GuestAgent\metadata\token.json` on Windows, then user token)
+// 3. Provider configuration `oidc_token` / `tenant_id` (with env counterpart fallback)
+// 4. Environment variable `NSC_TOKEN`
+// 5. Environment variable `NSC_TOKEN_FILE`
+// 6. Environment variables `NSC_OIDC_TOKEN` / `NSC_TENANT_ID`
+// 7. Fallback default credentials (workload token `/var/run/nsc/token.json` on Unix or `NSC_METADATA_DIR\token.json` / `%ProgramData%\Namespace\GuestAgent\metadata\token.json` on Windows, then user token)
 func ResolveTokenSource(ctx context.Context, cfg AuthConfig) (TokenSource, error) {
 	iamEP := strings.Trim(cfg.IAMEndpoint, " ")
 	if strings.TrimSpace(cfg.IAMEndpoint) == "" {
@@ -563,36 +707,87 @@ func ResolveTokenSource(ctx context.Context, cfg AuthConfig) (TokenSource, error
 		}
 	}
 
+	cfgToken := strings.TrimSpace(cfg.Token)
+	cfgTokenFile := strings.TrimSpace(cfg.TokenFile)
+	cfgOIDCToken := strings.TrimSpace(cfg.OIDCToken)
+	cfgTenantID := strings.TrimSpace(cfg.TenantID)
+
+	envToken := strings.TrimSpace(os.Getenv("NSC_TOKEN"))
+	envTokenFile := strings.TrimSpace(os.Getenv("NSC_TOKEN_FILE"))
+	envOIDCToken := strings.TrimSpace(os.Getenv("NSC_OIDC_TOKEN"))
+	envTenantID := strings.TrimSpace(os.Getenv("NSC_TENANT_ID"))
+
+	// Defense-in-depth: reject conflicting HCL credential modes.
+	// Note: cfgToken + cfgTokenFile keeps cfgToken > cfgTokenFile precedence for backwards compatibility.
+	if (cfgToken != "" || cfgTokenFile != "") && (cfgOIDCToken != "" || cfgTenantID != "") {
+		return nil, errors.New("conflicting authentication configuration: token/token_file cannot be combined with oidc_token/tenant_id")
+	}
+
 	// 1. Explicit provider token attribute
-	if trimmed := strings.TrimSpace(cfg.Token); trimmed != "" {
-		return resolveInlineTokenSource(trimmed, iamEP, cfg.Creds, cfg.DialOptions...), nil
+	if cfgToken != "" {
+		return resolveInlineTokenSource(cfgToken, iamEP, cfg.Creds, cfg.DialOptions...), nil
 	}
 
 	// 2. Explicit provider token_file attribute
-	if trimmedFile := strings.TrimSpace(cfg.TokenFile); trimmedFile != "" {
-		if err := validateTokenFile(trimmedFile, "configured token_file"); err != nil {
+	if cfgTokenFile != "" {
+		if err := validateTokenFile(cfgTokenFile, "configured token_file"); err != nil {
 			return nil, err
 		}
-		return NewLocalTokenSource(trimmedFile, iamEP, cfg.Creds, cfg.DialOptions...), nil
+		return NewLocalTokenSource(cfgTokenFile, iamEP, cfg.Creds, cfg.DialOptions...), nil
 	}
 
-	// 3. Environment variable NSC_TOKEN
-	if envTok := strings.TrimSpace(os.Getenv("NSC_TOKEN")); envTok != "" {
-		return resolveInlineTokenSource(envTok, iamEP, cfg.Creds, cfg.DialOptions...), nil
+	// 3. Explicit provider oidc_token / tenant_id (allowing env counterpart fallback, failing closed on partial pair)
+	if cfgOIDCToken != "" || cfgTenantID != "" {
+		oidcTok := cfgOIDCToken
+		if oidcTok == "" {
+			oidcTok = envOIDCToken
+		}
+		tenantID := cfgTenantID
+		if tenantID == "" {
+			tenantID = envTenantID
+		}
+		if oidcTok == "" {
+			return nil, errors.New("tenant_id is configured without oidc_token; provide oidc_token or set NSC_OIDC_TOKEN")
+		}
+		if tenantID == "" {
+			return nil, errors.New("oidc_token is configured without tenant_id; provide tenant_id or set NSC_TENANT_ID")
+		}
+		return NewOIDCTokenSource(oidcTok, tenantID, iamEP, cfg.Creds, cfg.DialOptions...), nil
 	}
 
-	// 4. Environment variable NSC_TOKEN_FILE
-	if envFile := strings.TrimSpace(os.Getenv("NSC_TOKEN_FILE")); envFile != "" {
-		if err := validateTokenFile(envFile, "NSC_TOKEN_FILE"); err != nil {
+	// Before env fallback: reject conflicting environment credential modes.
+	if (envToken != "" || envTokenFile != "") && (envOIDCToken != "" || envTenantID != "") {
+		return nil, errors.New("conflicting environment authentication configuration: NSC_TOKEN/NSC_TOKEN_FILE cannot be combined with NSC_OIDC_TOKEN/NSC_TENANT_ID")
+	}
+
+	// 4. Environment variable NSC_TOKEN
+	if envToken != "" {
+		return resolveInlineTokenSource(envToken, iamEP, cfg.Creds, cfg.DialOptions...), nil
+	}
+
+	// 5. Environment variable NSC_TOKEN_FILE
+	if envTokenFile != "" {
+		if err := validateTokenFile(envTokenFile, "NSC_TOKEN_FILE"); err != nil {
 			return nil, err
 		}
-		return NewLocalTokenSource(envFile, iamEP, cfg.Creds, cfg.DialOptions...), nil
+		return NewLocalTokenSource(envTokenFile, iamEP, cfg.Creds, cfg.DialOptions...), nil
 	}
 
-	// 5. Fallback to default credentials (workload token -> user config token)
+	// 6. Environment variables NSC_OIDC_TOKEN / NSC_TENANT_ID (failing closed on partial pair)
+	if envOIDCToken != "" || envTenantID != "" {
+		if envOIDCToken == "" {
+			return nil, errors.New("NSC_TENANT_ID is set without NSC_OIDC_TOKEN")
+		}
+		if envTenantID == "" {
+			return nil, errors.New("NSC_OIDC_TOKEN is set without NSC_TENANT_ID")
+		}
+		return NewOIDCTokenSource(envOIDCToken, envTenantID, iamEP, cfg.Creds, cfg.DialOptions...), nil
+	}
+
+	// 7. Fallback to default credentials (workload token -> user config token)
 	ts, err := loadDefaultTokenSource(iamEP, cfg.Creds, cfg.DialOptions...)
 	if err != nil {
-		return nil, fmt.Errorf("no Namespace credentials found. Provide provider token/token_file, set NSC_TOKEN/NSC_TOKEN_FILE, or log in via `nsc login`: %w", err)
+		return nil, fmt.Errorf("no Namespace credentials found. Provide provider token/token_file or oidc_token/tenant_id, set NSC_TOKEN/NSC_TOKEN_FILE or NSC_OIDC_TOKEN/NSC_TENANT_ID, or log in via `nsc login`: %w", err)
 	}
 
 	return ts, nil

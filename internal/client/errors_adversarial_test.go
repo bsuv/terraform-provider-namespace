@@ -7,13 +7,18 @@ import (
 	"sync"
 	"testing"
 
+	buildkite "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/buildkite"
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
+	networkv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/network/v1beta"
+	stdlib "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/stdlib"
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
 	"github.com/bsuv/terraform-provider-namespace/internal/testutil"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/prototext"
 )
 
 // =============================================================================
@@ -690,6 +695,303 @@ func TestHandleGRPCError_PermissionDeniedErrorAndPreservedDetails(t *testing.T) 
 			detail := diags[0].Detail()
 			if !strings.Contains(detail, tc.wantSubstr) || !strings.Contains(detail, "Reason: ALREADY_EXISTS") {
 				t.Fatalf("expected preserved details in AlreadyExists (%s), got:\n%s", tc.resourceName, detail)
+			}
+		}
+	})
+
+	t.Run("Truncated PEM in PermissionDenied and Unauthenticated status messages is redacted before suffix concatenation", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name      string
+			code      codes.Code
+			msg       string
+			forbidden []string
+		}{
+			{
+				name:      "PermissionDenied truncated RSA PEM body",
+				code:      codes.PermissionDenied,
+				msg:       "invalid key:\n" + testutil.PEMBeginHeader("RSA PRIVATE KEY") + "\nMIIEowIBAAKCAQEA",
+				forbidden: []string{"MIIEowIBAAKCAQEA", "BEGIN"},
+			},
+			{
+				name:      "Unauthenticated short truncated PEM body",
+				code:      codes.Unauthenticated,
+				msg:       testutil.PEMBeginHeader("PRIVATE KEY") + "\nSECRET",
+				forbidden: []string{"SECRET", "BEGIN"},
+			},
+		}
+
+		for _, tc := range cases {
+			st := status.New(tc.code, tc.msg)
+			var diags diag.Diagnostics
+			client.HandleGRPCError(ctx, st.Err(), &diags, "read", "namespace_vault_secret")
+			if !diags.HasError() {
+				t.Fatalf("%s: expected error diagnostic", tc.name)
+			}
+			detail := diags[0].Detail()
+			for _, f := range tc.forbidden {
+				if strings.Contains(detail, f) {
+					t.Errorf("%s: secret material %q leaked in diagnostic detail:\n%s", tc.name, f, detail)
+				}
+			}
+			if !strings.Contains(detail, "[REDACTED PRIVATE KEY]") {
+				t.Errorf("%s: expected [REDACTED PRIVATE KEY] in detail:\n%s", tc.name, detail)
+			}
+			if !strings.Contains(detail, "Verify provider credentials and IAM permissions.") {
+				t.Errorf("%s: expected credential verification guidance preserved in detail:\n%s", tc.name, detail)
+			}
+		}
+	})
+
+	t.Run("Truncated PEM in BadRequest FieldViolation.Description with short body and consecutive punctuation is redacted", func(t *testing.T) {
+		t.Parallel()
+
+		st := status.New(codes.InvalidArgument, "bad request")
+		stWithDetails, err := st.WithDetails(&errdetails.BadRequest{
+			FieldViolations: []*errdetails.BadRequest_FieldViolation{
+				{
+					Field:       "key",
+					Description: testutil.PEMBeginHeader("RSA PRIVATE KEY") + "\nSECRET. Verify provider credentials and IAM permissions.",
+				},
+				{
+					Field:       "wrapped_key",
+					Description: "(" + testutil.PEMBeginHeader("RSA PRIVATE KEY") + "\nMIIEowIBAAKCAQEA); failed",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("failed to attach BadRequest details: %v", err)
+		}
+
+		var diags diag.Diagnostics
+		client.HandleGRPCError(ctx, stWithDetails.Err(), &diags, "create", "namespace_vault_secret")
+		if !diags.HasError() {
+			t.Fatal("expected error diagnostic")
+		}
+		detail := diags[0].Detail()
+		for _, forbidden := range []string{"SECRET", "MIIEowIBAAKCAQEA", "BEGIN"} {
+			if strings.Contains(detail, forbidden) {
+				t.Errorf("secret material %q leaked in BadRequest diagnostic detail:\n%s", forbidden, detail)
+			}
+		}
+		for _, want := range []string{
+			"[REDACTED PRIVATE KEY]. Verify provider credentials and IAM permissions.",
+			"([REDACTED PRIVATE KEY]); failed",
+		} {
+			if !strings.Contains(detail, want) {
+				t.Errorf("expected %q in BadRequest diagnostic detail:\n%s", want, detail)
+			}
+		}
+	})
+
+	t.Run("Quoted auth headers, base64 nsct_ charset, Vault fields, and Buildkite OTel JSON echoes are redacted in HandleGRPCError", func(t *testing.T) {
+		t.Parallel()
+
+		sBearer := "quoted_bearer_" + "leak_123"
+		sBasic := "dXNlcjpxdW90" + "ZWRfbGVhaw=="
+		sNsct := "nsct_" + "part1+part2/" + "part3=="
+		sValueWO := "vault_writeonly_" + "secret_leak"
+		sNewValue := "vault_update_" + "secret_leak"
+		sSecretKey := "generic_secret_" + "key_leak"
+		sOTelVal := "otel_hdr_" + "plain_98765"
+		sOTelStatic := "otel_static_" + "plain_54321"
+
+		msg := fmt.Sprintf(
+			`invalid payload: {"log":"authorization: Bearer \"%s\" authorization: Basic \"%s\""} token=%s value_wo="%s" new_value="%s" secret_key="%s" {"settings":{"open_telemetry_settings":{"headers":[{"name":"Authorization","value":"%s"},{"name":"X-Api-Key","value_from":{"static":"%s"}}]}}}`,
+			sBearer, sBasic, sNsct, sValueWO, sNewValue, sSecretKey, sOTelVal, sOTelStatic,
+		)
+
+		var diags diag.Diagnostics
+		client.HandleGRPCError(ctx, status.Error(codes.InvalidArgument, msg), &diags, "update", "namespace_buildkite_queue_settings")
+		if !diags.HasError() {
+			t.Fatal("expected error diagnostic")
+		}
+		detail := diags[0].Detail()
+		for _, secret := range []string{sBearer, sBasic, sNsct, "part2/part3", sValueWO, sNewValue, sSecretKey, sOTelVal, sOTelStatic} {
+			if strings.Contains(detail, secret) {
+				t.Fatalf("SECURITY LEAK: %q survived HandleGRPCError:\n%s", secret, detail)
+			}
+		}
+		for _, marker := range []string{"[REDACTED TOKEN]", "[REDACTED SECRET]", "[REDACTED PRIVATE KEY]"} {
+			if !strings.Contains(detail, marker) {
+				t.Fatalf("expected %q in HandleGRPCError detail:\n%s", marker, detail)
+			}
+		}
+	})
+
+	t.Run("Multiline protojson, prototext, and unquoted escaped containers are redacted in HandleGRPCError", func(t *testing.T) {
+		t.Parallel()
+
+		sOTelPlain := "probe_otel_secret_" + "333"
+		sOTelStatic := "probe_otel_static_" + "555"
+		sEgressInject := "probe_egress_inject_" + "777"
+		sEgressHdr := "probe_egress_hdr_" + "888"
+
+		queueReq := &buildkite.UpdateQueueRequest{
+			QueueId: "bkq_err_probe",
+			Settings: &buildkite.QueueSettings{
+				OpenTelemetrySettings: &buildkite.OpenTelemetrySettings{
+					OtlpEndpoint: "https://otel.example.com:4317",
+					Headers: []*stdlib.HttpHeader{
+						{Name: "X-Custom-Auth", Value: sOTelPlain},
+						{Name: "X-Static", ValueFrom: &stdlib.ResolvableValue{Static: sOTelStatic}},
+						{Name: "X-Vault-Ref", ValueFrom: &stdlib.ResolvableValue{FromSecretId: "sec_ref_keep_1"}},
+					},
+				},
+			},
+		}
+		egressResp := &networkv1beta.GetEgressPolicyResponse{
+			Revision: 1,
+			Policy: &networkv1beta.EgressPolicy{
+				Tag: "t-err",
+				Spec: &networkv1beta.EgressPolicySpec{
+					Rules: []*networkv1beta.EgressPolicySpec_Rule{
+						{
+							Op: networkv1beta.EgressPolicySpec_Rule_INJECT,
+							Inject: &networkv1beta.EgressPolicySpec_InjectOpts{
+								HeaderName: "X-Inj",
+								Value:      sEgressInject,
+								FromEndpoint: &networkv1beta.EgressPolicySpec_InjectOpts_FromEndpoint{
+									Url:     "https://auth.internal.example/tok",
+									Headers: []*stdlib.HttpHeader{{Name: "Authorization", Value: sEgressHdr}},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+
+		multiJSON, err := protojson.MarshalOptions{Multiline: true, Indent: "  "}.Marshal(queueReq)
+		if err != nil {
+			t.Fatalf("marshal queueReq: %v", err)
+		}
+		egressMultiJSON, err := protojson.MarshalOptions{Multiline: true, Indent: "  "}.Marshal(egressResp)
+		if err != nil {
+			t.Fatalf("marshal egressResp: %v", err)
+		}
+
+		payloads := []struct {
+			name      string
+			msg       string
+			forbidden []string
+			required  []string
+		}{
+			{
+				name:      "multiline protojson UpdateQueueRequest",
+				msg:       string(multiJSON),
+				forbidden: []string{sOTelPlain, sOTelStatic},
+				required:  []string{`"fromSecretId"`, `"sec_ref_keep_1"`, `"[REDACTED SECRET]"`},
+			},
+			{
+				name:      "multiline protojson GetEgressPolicyResponse",
+				msg:       string(egressMultiJSON),
+				forbidden: []string{sEgressInject, sEgressHdr},
+				required:  []string{`"[REDACTED SECRET]"`},
+			},
+			{
+				name:      "multiline prototext UpdateQueueRequest",
+				msg:       prototext.Format(queueReq),
+				forbidden: []string{sOTelPlain, sOTelStatic},
+				required:  []string{`from_secret_id`, `"sec_ref_keep_1"`, `"[REDACTED SECRET]"`},
+			},
+			{
+				name:      "singleline prototext UpdateQueueRequest",
+				msg:       queueReq.String(),
+				forbidden: []string{sOTelPlain, sOTelStatic},
+				required:  []string{`from_secret_id`, `"sec_ref_keep_1"`, `"[REDACTED SECRET]"`},
+			},
+			{
+				name:      "unquoted escaped headers array with bracket in secret",
+				msg:       `{"err":"headers: [{\"name\":\"X\",\"value\":\"` + sOTelPlain + `]tail\"}]","labels":[{"name":"env","value":"production"}]}`,
+				forbidden: []string{sOTelPlain, "]tail"},
+				required:  []string{`"value":"production"`, `[REDACTED SECRET]`},
+			},
+			{
+				name:      "empty object before escaped header with bracket in secret",
+				msg:       `{"err":"headers: [{},{\"name\":\"X\",\"value\":\"` + sOTelPlain + `]tail\"}]","labels":[{"name":"env","value":"production"}]}`,
+				forbidden: []string{sOTelPlain, "]tail"},
+				required:  []string{`"value":"production"`, `[REDACTED SECRET]`},
+			},
+			{
+				name:      "double-escaped JSON headers with bracket in secret",
+				msg:       `{"outer":"{\"err\":\"headers: [{\\\"name\\\":\\\"X\\\",\\\"value\\\":\\\"` + sOTelPlain + `]tail\\\"}]\"}"}`,
+				forbidden: []string{sOTelPlain, "]tail"},
+				required:  []string{`\\\"value\\\":\\\"[REDACTED SECRET]\\\"`},
+			},
+			{
+				name:      "truncated multiline JSON headers array",
+				msg:       "headers: [\n  {\"name\": \"X\", \"value\": \"" + sOTelPlain + "\"},\n  {\"name\": \"Y\", \"value\": \"trunc",
+				forbidden: []string{sOTelPlain},
+				required:  []string{`[REDACTED SECRET]`, `"value": "trunc`},
+			},
+			{
+				name:      "truncated multiline prototext headers object",
+				msg:       "headers: {\n  name: \"X\"\n  value: \"" + sOTelPlain + "\"\n",
+				forbidden: []string{sOTelPlain},
+				required:  []string{`[REDACTED SECRET]`},
+			},
+			{
+				name:      "multiline JSON authorization array",
+				msg:       "{\n  \"authorization\": [\n    \"Bearer short_tok\",\n    \"Basic dXNlcjpwYXNz\",\n    \"raw_opaque_tok_123\"\n  ]\n}",
+				forbidden: []string{"short_tok", "dXNlcjpwYXNz", "raw_opaque_tok_123"},
+				required:  []string{`"Bearer [REDACTED TOKEN]"`, `"Basic [REDACTED SECRET]"`, `"[REDACTED TOKEN]"`},
+			},
+			{
+				name:      "unquoted authorization array",
+				msg:       `authorization: ["Bearer short_tok", "Basic dXNlcjpwYXNz"]`,
+				forbidden: []string{"short_tok", "dXNlcjpwYXNz"},
+				required:  []string{`"Bearer [REDACTED TOKEN]"`, `"Basic [REDACTED SECRET]"`},
+			},
+			{
+				name:      "colonless TextProto headers inject and value_from",
+				msg:       "labels {\n  name: \"env\"\n  value: \"production\"\n}\nheaders {\n  name: \"X\"\n  value: \"" + sOTelPlain + "\"\n}\ninject {\n  value: \"" + sEgressInject + "\"\n}\nvalue_from {\n  static: \"" + sOTelStatic + "\"\n  from_secret_id: \"sec_ref_keep_1\"\n}",
+				forbidden: []string{sOTelPlain, sEgressInject, sOTelStatic},
+				required:  []string{`value: "production"`, `from_secret_id: "sec_ref_keep_1"`, `value: "[REDACTED SECRET]"`, `static: "[REDACTED SECRET]"`},
+			},
+			{
+				name:      "literal backslash before escaped headers key in JSON log",
+				msg:       `{"log":"c:\\\"headers\\\": [{\"name\":\"X\",\"value\":\"` + sOTelPlain + `]tail\"}]"}`,
+				forbidden: []string{sOTelPlain, "]tail"},
+				required:  []string{`\"value\":\"[REDACTED SECRET]\"`},
+			},
+			{
+				name:      "literal backslash before single-escaped closing quote headers key",
+				msg:       `c:\\\"headers\": [{\"name\":\"X\",\"value\":\"` + sOTelPlain + `]tail\"}]`,
+				forbidden: []string{sOTelPlain, "]tail"},
+				required:  []string{`\"value\":\"[REDACTED SECRET]\"`},
+			},
+			{
+				name:      "gRPC metadata authorization with closing bracket inside token",
+				msg:       `rpc error: metadata=map[authorization:[Bearer tok_abc]def] x-other:[1]]`,
+				forbidden: []string{"tok_abc", "def"},
+				required:  []string{`metadata=map[authorization:[Bearer [REDACTED TOKEN]] x-other:[1]]`},
+			},
+			{
+				name:      "NSC_TOKEN_SPEC unclosed stops at EOL",
+				msg:       "NSC_TOKEN_SPEC={\"file\":\"/tmp/x\",\"token\":\"" + "nsrt_" + "eol_secret_123\"\nsafe_key=safe_val",
+				forbidden: []string{"nsrt_", "eol_secret_123"},
+				required:  []string{"[REDACTED TOKEN]", "safe_key=safe_val"},
+			},
+		}
+
+		for _, tc := range payloads {
+			var diags diag.Diagnostics
+			client.HandleGRPCError(ctx, status.Error(codes.InvalidArgument, tc.msg), &diags, "update", "namespace_buildkite_queue_settings")
+			if !diags.HasError() {
+				t.Fatalf("%s: expected error diagnostic", tc.name)
+			}
+			detail := diags[0].Detail()
+			for _, f := range tc.forbidden {
+				if strings.Contains(detail, f) {
+					t.Fatalf("%s: SECURITY LEAK: %q survived HandleGRPCError:\n%s", tc.name, f, detail)
+				}
+			}
+			for _, r := range tc.required {
+				if !strings.Contains(detail, r) {
+					t.Fatalf("%s: expected %q in HandleGRPCError detail:\n%s", tc.name, r, detail)
+				}
 			}
 		}
 	})

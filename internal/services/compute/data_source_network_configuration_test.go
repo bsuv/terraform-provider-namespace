@@ -227,3 +227,57 @@ func TestNetworkConfigurationDataSource_Read_Error(t *testing.T) {
 		t.Fatal("expected error diagnostic for internal error")
 	}
 }
+
+func TestNetworkConfigurationDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Compute.GetNetworkConfigurationFunc = func(ctx context.Context, req *computev1beta.GetNetworkConfigurationRequest) (*computev1beta.GetNetworkConfigurationResponse, error) {
+		return nil, status.Errorf(codes.NotFound, "network config not found")
+	}
+
+	d, schemaResp := setupTestDataSourceNetworkConfiguration(t, srv)
+	cfg := compute.NetworkConfigurationDataSourceModel{ID: types.StringNull(), EgressCidrs: nil}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &cfg)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on NotFound")
+	}
+}
+
+func TestNetworkConfigurationDataSource_Read_SortTieBreaksOnKind(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Compute.GetNetworkConfigurationFunc = func(ctx context.Context, req *computev1beta.GetNetworkConfigurationRequest) (*computev1beta.GetNetworkConfigurationResponse, error) {
+		return &computev1beta.GetNetworkConfigurationResponse{
+			Egress: &computev1beta.GetNetworkConfigurationResponse_Egress{
+				EgressCidrs: []*computev1beta.GetNetworkConfigurationResponse_CIDR{
+					{Cidr: "198.51.100.0/24", Segment: "seg-a", Kind: computev1beta.GetNetworkConfigurationResponse_CIDR_NAMESPACE_MANAGED},
+					{Cidr: "198.51.100.0/24", Segment: "seg-a", Kind: computev1beta.GetNetworkConfigurationResponse_CIDR_DEDICATED},
+				},
+			},
+		}, nil
+	}
+
+	d, schemaResp := setupTestDataSourceNetworkConfiguration(t, srv)
+	cfg := compute.NetworkConfigurationDataSourceModel{ID: types.StringNull(), EgressCidrs: nil}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &cfg)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+	var state compute.NetworkConfigurationDataSourceModel
+	_ = resp.State.Get(ctx, &state)
+	if len(state.EgressCidrs) != 2 {
+		t.Fatalf("expected 2 egress CIDRs, got %d", len(state.EgressCidrs))
+	}
+	// DEDICATED < NAMESPACE_MANAGED lexicographically
+	if state.EgressCidrs[0].Kind.ValueString() != "DEDICATED" || state.EgressCidrs[1].Kind.ValueString() != "NAMESPACE_MANAGED" {
+		t.Fatalf("expected DEDICATED before NAMESPACE_MANAGED, got %+v", state.EgressCidrs)
+	}
+}

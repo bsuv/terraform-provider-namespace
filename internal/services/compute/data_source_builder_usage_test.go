@@ -11,6 +11,8 @@ import (
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/bsuv/terraform-provider-namespace/internal/services/compute"
 	"github.com/bsuv/terraform-provider-namespace/internal/testutil"
@@ -312,5 +314,31 @@ func TestBuilderUsageDataSource_Read_DateValidations(t *testing.T) {
 		if !strings.Contains(summary, "Invalid Period Range") {
 			t.Errorf("expected summary containing 'Invalid Period Range', got %q", summary)
 		}
+	}
+}
+
+func TestBuilderUsageDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Builder.GetBuilderUsageFunc = func(ctx context.Context, req *builderv1beta.GetBuilderUsageRequest) (*builderv1beta.GetBuilderUsageResponse, error) {
+		return nil, status.Errorf(codes.NotFound, "usage period not found")
+	}
+
+	d, schemaResp := setupTestDataSourceBuilderUsage(t, srv)
+	cfg := compute.BuilderUsageDataSourceModel{
+		ID:           types.StringNull(),
+		PeriodStart:  types.StringValue("2026-08-01"),
+		PeriodEnd:    types.StringNull(),
+		Total:        nil,
+		PendingTotal: nil,
+		PerDay:       nil,
+	}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &cfg)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on NotFound")
 	}
 }

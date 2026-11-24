@@ -138,6 +138,11 @@ func (r *defaultPolicyResource) Configure(ctx context.Context, req resource.Conf
 }
 
 func (r *defaultPolicyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before creating the resource.")
+		return
+	}
+
 	var plan DefaultPolicyResourceModel
 	diags := req.Plan.Get(ctx, &plan)
 	resp.Diagnostics.Append(diags...)
@@ -149,6 +154,10 @@ func (r *defaultPolicyResource) Create(ctx context.Context, req resource.CreateR
 	currentPolicy, err := r.client.GetDefaultPolicy(ctx, &emptypb.Empty{})
 	if err != nil {
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "create", "namespace_registry_default_policy")
+		return
+	}
+	if currentPolicy == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "GetDefaultPolicy returned an empty response.")
 		return
 	}
 
@@ -187,6 +196,10 @@ func (r *defaultPolicyResource) Create(ctx context.Context, req resource.CreateR
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "create", "namespace_registry_default_policy")
 		return
 	}
+	if updatedPolicy == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "GetDefaultPolicy returned an empty response.")
+		return
+	}
 
 	state := mapDefaultPolicyToModel(updatedPolicy, plan)
 	diags = resp.State.Set(ctx, &state)
@@ -194,6 +207,11 @@ func (r *defaultPolicyResource) Create(ctx context.Context, req resource.CreateR
 }
 
 func (r *defaultPolicyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the resource.")
+		return
+	}
+
 	var state DefaultPolicyResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -203,7 +221,13 @@ func (r *defaultPolicyResource) Read(ctx context.Context, req resource.ReadReque
 
 	policy, err := r.client.GetDefaultPolicy(ctx, &emptypb.Empty{})
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_registry_default_policy")
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_registry_default_policy") {
+			resp.State.RemoveResource(ctx)
+		}
+		return
+	}
+	if policy == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "GetDefaultPolicy returned an empty response.")
 		return
 	}
 
@@ -213,6 +237,11 @@ func (r *defaultPolicyResource) Read(ctx context.Context, req resource.ReadReque
 }
 
 func (r *defaultPolicyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before updating the resource.")
+		return
+	}
+
 	var plan DefaultPolicyResourceModel
 	var state DefaultPolicyResourceModel
 	diags := req.Plan.Get(ctx, &plan)
@@ -260,6 +289,10 @@ func (r *defaultPolicyResource) Update(ctx context.Context, req resource.UpdateR
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "update", "namespace_registry_default_policy")
 		return
 	}
+	if updatedPolicy == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "GetDefaultPolicy returned an empty response.")
+		return
+	}
 
 	newState := mapDefaultPolicyToModel(updatedPolicy, plan)
 	diags = resp.State.Set(ctx, &newState)
@@ -267,6 +300,11 @@ func (r *defaultPolicyResource) Update(ctx context.Context, req resource.UpdateR
 }
 
 func (r *defaultPolicyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before deleting the resource.")
+		return
+	}
+
 	var state DefaultPolicyResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -278,6 +316,10 @@ func (r *defaultPolicyResource) Delete(ctx context.Context, req resource.DeleteR
 	currentPolicy, err := r.client.GetDefaultPolicy(ctx, &emptypb.Empty{})
 	if err != nil {
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "delete", "namespace_registry_default_policy")
+		return
+	}
+	if currentPolicy == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "GetDefaultPolicy returned an empty response.")
 		return
 	}
 
@@ -297,6 +339,10 @@ func (r *defaultPolicyResource) Delete(ctx context.Context, req resource.DeleteR
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "delete", "namespace_registry_default_policy")
 		return
 	}
+	if postPolicy == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "GetDefaultPolicy returned an empty response.")
+		return
+	}
 
 	if postPolicy.DefaultExpiration != nil ||
 		postPolicy.ExpirationEnforcement != registryv1beta.ExpirationEnforcement_EXPIRATION_ENFORCEMENT_DO_NOT_ENFORCE {
@@ -311,6 +357,11 @@ func (r *defaultPolicyResource) Delete(ctx context.Context, req resource.DeleteR
 }
 
 func (r *defaultPolicyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before importing the resource.")
+		return
+	}
+
 	if req.ID != "default" {
 		tfutil.AddErrorf(
 			&resp.Diagnostics,
@@ -322,7 +373,15 @@ func (r *defaultPolicyResource) ImportState(ctx context.Context, req resource.Im
 
 	policy, err := r.client.GetDefaultPolicy(ctx, &emptypb.Empty{})
 	if err != nil {
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Resource Not Found", "Default registry policy was not found")
+			return
+		}
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_registry_default_policy")
+		return
+	}
+	if policy == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "GetDefaultPolicy returned an empty response.")
 		return
 	}
 

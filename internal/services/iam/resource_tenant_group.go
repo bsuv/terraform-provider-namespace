@@ -124,6 +124,11 @@ func (r *tenantGroupResource) Configure(ctx context.Context, req resource.Config
 }
 
 func (r *tenantGroupResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before creating the resource.")
+		return
+	}
+
 	var plan TenantGroupResourceModel
 	diags := req.Plan.Get(ctx, &plan)
 	resp.Diagnostics.Append(diags...)
@@ -193,6 +198,11 @@ func (r *tenantGroupResource) Create(ctx context.Context, req resource.CreateReq
 }
 
 func (r *tenantGroupResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the resource.")
+		return
+	}
+
 	var state TenantGroupResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -225,6 +235,11 @@ func (r *tenantGroupResource) Read(ctx context.Context, req resource.ReadRequest
 }
 
 func (r *tenantGroupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before updating the resource.")
+		return
+	}
+
 	var plan TenantGroupResourceModel
 	diags := req.Plan.Get(ctx, &plan)
 	resp.Diagnostics.Append(diags...)
@@ -280,6 +295,11 @@ func (r *tenantGroupResource) Update(ctx context.Context, req resource.UpdateReq
 }
 
 func (r *tenantGroupResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before deleting the resource.")
+		return
+	}
+
 	var state TenantGroupResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -313,6 +333,11 @@ func (r *tenantGroupResource) Delete(ctx context.Context, req resource.DeleteReq
 }
 
 func (r *tenantGroupResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before importing the resource.")
+		return
+	}
+
 	importID := req.ID
 	if importID == "" {
 		resp.Diagnostics.AddError("Invalid Import ID", "Group name must be provided to import a tenant group")
@@ -341,6 +366,13 @@ func (r *tenantGroupResource) ImportState(ctx context.Context, req resource.Impo
 
 func mapTenantGroupResponseToModel(ctx context.Context, resp *iamv1beta.DescribeTenantGroupResponse, current ...*TenantGroupResourceModel) (TenantGroupResourceModel, diag.Diagnostics) {
 	var diags diag.Diagnostics
+	if resp == nil {
+		diags.AddError(
+			"API Response Error",
+			"DescribeTenantGroup returned an empty response.",
+		)
+		return TenantGroupResourceModel{}, diags
+	}
 
 	var plannedPolicies types.List
 	if len(current) > 0 && current[0] != nil {
@@ -348,11 +380,14 @@ func mapTenantGroupResponseToModel(ctx context.Context, resp *iamv1beta.Describe
 	}
 
 	var policyObjects []attr.Value
-	if len(resp.Policies) > 0 {
-		for _, p := range resp.Policies {
+	if len(resp.GetPolicies()) > 0 {
+		for _, p := range resp.GetPolicies() {
+			if p == nil {
+				continue
+			}
 			obj, d := types.ObjectValue(TenantGroupPolicyAttrTypes, map[string]attr.Value{
-				"policy": types.StringValue(p.Policy),
-				"value":  types.StringValue(p.Value),
+				"policy": types.StringValue(p.GetPolicy()),
+				"value":  types.StringValue(p.GetValue()),
 			})
 			diags.Append(d...)
 			policyObjects = append(policyObjects, obj)
@@ -372,17 +407,17 @@ func mapTenantGroupResponseToModel(ctx context.Context, resp *iamv1beta.Describe
 		policiesList = types.ListNull(TenantGroupPolicyObjectType)
 	}
 
-	rawTenants := append([]string(nil), resp.EnrolledTenantIds...)
+	rawTenants := append([]string(nil), resp.GetEnrolledTenantIds()...)
 	sort.Strings(rawTenants)
 	enrolledList, d := types.ListValueFrom(ctx, types.StringType, rawTenants)
 	diags.Append(d...)
-	if resp.EnrolledTenantIds == nil {
+	if resp.GetEnrolledTenantIds() == nil {
 		enrolledList, _ = types.ListValueFrom(ctx, types.StringType, []string{})
 	}
 
 	return TenantGroupResourceModel{
-		ID:                types.StringValue(resp.Name),
-		Name:              types.StringValue(resp.Name),
+		ID:                types.StringValue(resp.GetName()),
+		Name:              types.StringValue(resp.GetName()),
 		Policies:          policiesList,
 		EnrolledTenantIDs: enrolledList,
 	}, diags

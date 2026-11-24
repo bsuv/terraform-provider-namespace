@@ -1,18 +1,18 @@
 ---
 page_title: "Provider: Namespace Cloud"
 description: |-
-  The Namespace provider allows managing Namespace Cloud resources, including GitHub Actions runner profiles, IAM tenant groups, container registry policies, and shared container images.
+  The Namespace provider allows managing Namespace Cloud resources, including GitHub Actions runner profiles, Buildkite queue settings, IAM tenant groups, container registry policies, shared container images, and write-only Vault secrets, alongside ephemeral credentials/clusters and read-only data sources.
 ---
 
 # Namespace Cloud Provider
 
-The Namespace provider enables infrastructure-as-code management for [Namespace Cloud](https://namespace.so) services, including GitHub Actions runner profiles, IAM tenant groups, container registry policies, shared container images, read-only observability data sources, and short-lived ephemeral credentials.
+The Namespace provider enables infrastructure-as-code management for [Namespace Cloud](https://namespace.so) services, including GitHub Actions runner profiles, Buildkite queue settings, IAM tenant groups, container registry policies, shared container images, write-only Vault secrets, read-only observability/egress/storage/registry/IAM data sources, and short-lived ephemeral credentials and Bazel/cache clusters.
 
 > **Community provider:** This provider is published and maintained by `bsuv`. It is not an official Namespace Labs product and is not currently affiliated with or endorsed by Namespace Labs.
 
 ## Requirements
 
-- [Terraform](https://www.terraform.io/downloads.html) >= 1.11.0
+- [Terraform](https://www.terraform.io/downloads.html) >= 1.11.0 (required for Ephemeral Resources and Write-Only `value_wo` attributes)
 - Protocol 6 compliant Terraform binary
 
 ## Example Usage
@@ -36,19 +36,34 @@ variable "namespace_token" {
   ephemeral   = true
 }
 
+# Example 2: External CI OIDC JWT for keyless authentication
+variable "ci_oidc_token" {
+  type        = string
+  description = "External OIDC JWT for keyless Namespace tenant token exchange"
+  sensitive   = true
+  ephemeral   = true
+}
+
 # Primary global/default provider instance
 provider "namespace" {
   token = var.namespace_token
 }
 
-# Example 2: Aliased provider for EU regional compute endpoint
+# Aliased provider for keyless OIDC authentication (conflicts with token/token_file)
+provider "namespace" {
+  alias      = "oidc"
+  oidc_token = var.ci_oidc_token
+  tenant_id  = "tenant_example_01"
+}
+
+# Aliased provider for EU regional compute endpoint
 provider "namespace" {
   alias            = "eu"
   token            = var.namespace_token
   compute_endpoint = "https://eu.compute.namespaceapis.com:443"
 }
 
-# Example 3: Aliased provider for US regional compute endpoint
+# Aliased provider for US regional compute endpoint
 provider "namespace" {
   alias            = "us"
   token            = var.namespace_token
@@ -64,35 +79,39 @@ provider "namespace" {
 - `compute_endpoint` (String) Regional compute endpoint URL (e.g. `https://eu.compute.namespaceapis.com:443`). Only configure custom endpoints you trust: provider Bearer tokens are transmitted to the resolved host over TLS, and hosts outside Namespace domains or loopback trigger a non-blocking warning.
 - `global_endpoint` (String) Override URL for global services endpoint (default: `https://global.namespaceapis.com:443`). Only configure custom endpoints you trust: provider Bearer tokens are transmitted to the resolved host over TLS, and hosts outside Namespace domains or loopback trigger a non-blocking warning.
 - `iam_endpoint` (String) Override URL for IAM services endpoint (default: `https://iam.namespaceapis.com:443`). Only configure custom endpoints you trust: provider Bearer tokens and session-exchange requests are transmitted to the resolved host over TLS, and hosts outside Namespace domains or loopback trigger a non-blocking warning.
-- `token` (String, Sensitive) Namespace Cloud Bearer authentication token. Conflicts with `token_file`. Can also be specified via the `NSC_TOKEN` environment variable.
-- `token_file` (String) Path to a JSON file containing Namespace Cloud credentials. Conflicts with `token`. Can also be specified via the `NSC_TOKEN_FILE` environment variable.
+- `oidc_token` (String, Sensitive) External OIDC JWT token to exchange for a Namespace Cloud tenant bearer token via IAM. Must be paired with `tenant_id` (or `NSC_TENANT_ID`). Conflicts with `token` and `token_file`. Can also be specified via the `NSC_OIDC_TOKEN` environment variable.
+- `tenant_id` (String) Namespace Cloud tenant ID used with `oidc_token` (or `NSC_OIDC_TOKEN`) for OIDC token exchange. Conflicts with `token` and `token_file`. Can also be specified via the `NSC_TENANT_ID` environment variable.
+- `token` (String, Sensitive) Namespace Cloud Bearer authentication token. Conflicts with `token_file`, `oidc_token`, and `tenant_id`. Can also be specified via the `NSC_TOKEN` environment variable.
+- `token_file` (String) Path to a JSON file containing Namespace Cloud credentials. Conflicts with `token`, `oidc_token`, and `tenant_id`. Can also be specified via the `NSC_TOKEN_FILE` environment variable.
 
 ## Authentication Precedence
 
-The provider resolves authentication credentials deterministically using the following order of precedence:
+The provider resolves authentication credentials deterministically using the following 7-tier order of precedence:
 
 1. Explicit provider `token` attribute (recommended via Terraform 1.11 `ephemeral` sensitive variable).
 2. Explicit provider `token_file` attribute pointing to a valid credentials JSON file.
-3. `NSC_TOKEN` environment variable.
-4. `NSC_TOKEN_FILE` environment variable.
-5. Provider-local default discovery: workload credentials at `/var/run/nsc/token.json` on Unix (or `%NSC_METADATA_DIR%\token.json` / `%ProgramData%\Namespace\GuestAgent\metadata\token.json` on Windows), then `ns/token.json` beneath the operating system user configuration directory (typically `~/.config/ns/token.json` on Unix).
+3. Explicit provider `oidc_token` + `tenant_id` attributes (if one half is set in HCL, the missing counterpart may be supplied via `NSC_OIDC_TOKEN` / `NSC_TENANT_ID`; conflicts with `token` / `token_file` and partial pairs fail closed).
+4. `NSC_TOKEN` environment variable.
+5. `NSC_TOKEN_FILE` environment variable.
+6. `NSC_OIDC_TOKEN` + `NSC_TENANT_ID` environment variables (conflicts with `NSC_TOKEN` / `NSC_TOKEN_FILE` and partial pairs fail closed).
+7. Provider-local default discovery: workload credentials at `/var/run/nsc/token.json` on Unix (or `%NSC_METADATA_DIR%\token.json` / `%ProgramData%\Namespace\GuestAgent\metadata\token.json` on Windows), then `ns/token.json` beneath the operating system user configuration directory (typically `~/.config/ns/token.json` on Unix).
 
-Only an absent credential advances to the next source in the chain. Malformed or invalid credentials generate a configuration diagnostic error.
-Bearer tokens from default files are used directly. Session tokens are exchanged only through the configured `iam_endpoint`, cached in memory, and their provider-owned IAM connection is closed with the owning Namespace client.
+Only an absent credential advances to the next source in the chain. Malformed, conflicting, partial OIDC, or invalid credentials generate a configuration diagnostic error.
+Bearer tokens from default files are used directly. Session tokens (`st_`) are exchanged via `UserSessionsService`, and keyless OIDC JWTs (`oidc_token` + `tenant_id`) are exchanged via an unauthenticated `TokenService.IssueTenantTokenWithOIDC` call against the configured `iam_endpoint`; exchanged tenant tokens are cached only in memory, and provider-owned IAM connections are closed with the owning Namespace client.
 
 ## Endpoint Routing & Regional Compute Model
 
 Namespace Cloud services are partitioned into three endpoint classes:
 
-- **Global Endpoint** (`global_endpoint`): Houses GitHub runner profiles, container registry services, Vault secret metadata, and cache configuration. Defaults to `https://global.namespaceapis.com:443`.
-- **IAM Endpoint** (`iam_endpoint`): Houses IAM tenant tokens, OIDC ID tokens, client certificates, tenant groups, and membership services. Defaults to `https://iam.namespaceapis.com:443`.
-- **Regional Compute Endpoint** (`compute_endpoint`): Houses compute instances, cache volumes, persistent volumes, network configuration, and builder services.
+- **Global Endpoint** (`global_endpoint`): Houses GitHub runner profiles and base images, Buildkite queue configuration (`QueueService`), network egress policy queries (`EgressPolicyService`), container registry services, Vault secrets and metadata (`VaultService`), Bazel RBE/storage clusters (`BazelService`), and Bazel/Gradle/HTTP cache configuration. Defaults to `https://global.namespaceapis.com:443`.
+- **IAM Endpoint** (`iam_endpoint`): Houses IAM tenant tokens, OIDC ID tokens, keyless OIDC token exchange (`IssueTenantTokenWithOIDC`), client certificates (`IssueTenantClientCertificate`, `ExchangeTenantTokenForClientCert`), revokable token metadata, tenant groups, and membership services. Defaults to `https://iam.namespaceapis.com:443`.
+- **Regional Compute Endpoint** (`compute_endpoint`): Houses workspace concurrency (`UsageService.GetConcurrency`), persistent volumes and snapshots, cache volume summaries (`StorageService`), effective network configuration (`ComputeService.GetNetworkConfiguration`), and remote builder services (`BuilderService`).
 
-Each provider configuration block binds to exactly **one** regional compute endpoint. When managing resources across multiple regions, configure provider aliases as shown in the example above.
+Each provider configuration block binds to exactly **one** regional compute endpoint. When managing or querying compute/storage resources across multiple regions, configure provider aliases as shown in the example above.
 
 ## Secure State Management Guidance
 
-Terraform ephemeral resources omit their result values from state and saved plan artifacts. By contrast, Terraform's `Sensitive` flag only redacts display; it does **not** prevent a value from being persisted. Provider tokens passed directly should therefore come from Terraform 1.11 variables marked both `ephemeral` and `sensitive`, or from an environment/token-file/default credential source. State files still contain managed-resource and data-source metadata, operational parameters, and identifiers. Follow these defense-in-depth security practices:
+Terraform ephemeral resources omit their result values from state and saved plan artifacts, and Terraform 1.11+ write-only attributes (`value_wo` on `namespace_vault_secret`) are never persisted to plan or state files. By contrast, Terraform's `Sensitive` flag alone only redacts display; it does **not** prevent a value from being persisted. Provider tokens and `oidc_token` values passed directly should therefore come from Terraform 1.11 variables marked both `ephemeral` and `sensitive`, or from an environment/token-file/default credential source. State files still contain managed-resource and data-source metadata, operational parameters, and identifiers. Follow these defense-in-depth security practices:
 
 - **State Backend Encryption & KMS:** Always use a remote state backend with customer-managed encryption at rest (e.g., AWS S3 with KMS CMKs, Google Cloud Storage with Cloud KMS CMEK, Azure Blob Storage with customer-managed keys, or Terraform Cloud) and TLS 1.3/1.2 in transit.
 - **Access Control & Least Privilege:** Restrict read and write access to Terraform state storage using IAM role-based access control (RBAC), multi-factor authentication (MFA), and source network restrictions.
@@ -101,20 +120,19 @@ Terraform ephemeral resources omit their result values from state and saved plan
 - **Retention & Lifecycle Policies:** Implement automated lifecycle and retention rules for state snapshots and historical versions to balance forensic audit requirements with data minimization principles.
 - **State Locking:** Enable distributed state locking (e.g., DynamoDB for S3, native locking in GCS / Terraform Cloud) to prevent concurrent mutating operations and avoid state corruption.
 - **Avoid Local State:** Never use local `terraform.tfstate` files in shared or CI environments where sensitive variables, unredacted outputs, or state snapshots could be exposed.
-- **Provider Log Redaction Boundaries:** The provider redacts recognized authorization headers, bearer and revokable tokens (`nsct_...`, `nscw_...`, `nscu_...`, `nsrt_...`, `tok_...`, `st_...`), JWTs (including prefixed JWTs such as `oidc_eyJ...` and `cognito_eyJ...`), `NSC_TOKEN`/`NSC_TOKEN_FILE`/`NSC_TOKEN_SPEC`/`NSC_TOKEN_SPEC_FILE` environment values, private keys (RSA, EC, OpenSSH, PKCS#8), client certificates, and endpoint credentials in provider-emitted diagnostics and configured gRPC debug logs. It cannot sanitize output outside the provider boundary; operators remain responsible for CI/CD terminal buffers, Terraform outputs, `.tfvars` files, shell history, external wrappers, and OS-level environment dumps (`env`, `printenv`).
+- **Provider Log Redaction Boundaries:** The provider redacts recognized authorization headers, bearer and revokable tokens (`nsct_...`, `nscw_...`, `nscu_...`, `nsrt_...`, `tok_...`, `st_...`), JWTs (including prefixed JWTs such as `oidc_eyJ...` and `cognito_eyJ...`), `oidc_token` / `NSC_OIDC_TOKEN` / `NSC_TOKEN` / `NSC_TOKEN_FILE` / `NSC_TOKEN_SPEC` / `NSC_TOKEN_SPEC_FILE` values, Vault request/response secret payloads in gRPC debug logs (`CreateObjectRequest.value`, `UpdateObjectRequest.new_value`, `DescribeObjectResponse.value`), private keys (RSA, EC, OpenSSH, PKCS#8), client certificates, and endpoint credentials in provider-emitted diagnostics and configured gRPC debug logs. It cannot sanitize output outside the provider boundary; operators remain responsible for CI/CD terminal buffers, Terraform outputs, `.tfvars` files, shell history, external wrappers, and OS-level environment dumps (`env`, `printenv`).
 
 ## Migration & Deferral Notes
 
-The following capabilities are deliberately omitted or deferred in the v0.1 release:
-
-- **Vault Secrets (`namespace_vault_secret`):** A managed resource for Vault secret values is omitted to prevent persisting secret payloads into Terraform state. Use the `namespace_vault_secret_metadata` data source for metadata inspection.
-- **Egress Policies (`namespace_egress_policy`):** Deferred pending an idempotent deletion / neutral reset API contract.
+- **Vault Secrets (`namespace_vault_secret`):** Managed writes use Terraform 1.11+ `WriteOnly` (`value_wo` + `value_wo_version`) with `ListObjects`-only metadata reads (never calling `DescribeObject` during managed reads), while `ephemeral "namespace_vault_secret"` reveals secret values in-memory only and `data "namespace_vault_secret_metadata"` exposes metadata only. A persistent Vault secret-value *data source* remains deliberately omitted.
+- **Egress Policies (`namespace_egress_policy` managed resource):** Managed lifecycle remains deferred pending an idempotent deletion / neutral reset API contract. Read-only `data "namespace_egress_policy"` and `data "namespace_egress_policies"` are supported.
+- **Revokable IAM Tokens (`namespace_iam_revokable_token` managed resource):** Managed creation remains deferred because bearer tokens are one-time generation results that cannot be re-read safely. Read-only metadata audit via `data "namespace_revokable_tokens"` (exposing `tok_*` metadata without secrets) is supported.
 - **Tenant Management (`namespace_tenant`):** Deferred until fine-grained partner creation and policy read contracts are finalized.
-- **Revokable IAM Tokens (`namespace_iam_revokable_token`):** Deferred because bearer tokens are one-time generation results that cannot be re-read safely.
+- **Other Deferred Services:** `image.v1beta.ImageService` blueprints, `ManagementService` (`SetKnownImages` / `GetKnownImages`), `experimental.*`, `private.*`, `AuditService`, `ArtifactsService`, `TestResultsService`, `CommandService`, `ObservabilityService`, `ComputeService` instance lifecycle, and imperative actions (`RebuildProfileImage`, `UpdateImageLifetime`) remain out of scope.
 
 ## Troubleshooting
 
-- **Authentication Errors (`Unauthenticated`):** Verify that `NSC_TOKEN` or `token` is active and unexpired. Run `nsc login` to refresh CLI credentials if relying on defaults.
-- **Permission Errors (`PermissionDenied`):** Ensure your actor token holds necessary tenant permissions (e.g., `github/runner-profile` `manage`, `iam/tenant-group` `manage`, `issue_federation`, or partner credentials).
-- **Regional Routing Failures:** If compute or builder resources fail to resolve, verify that `compute_endpoint` points to a valid regional endpoint (e.g., `https://eu.compute.namespaceapis.com:443`).
-- **Revision Conflicts (`FailedPrecondition` / `Aborted`):** If a resource update fails due to a concurrent modification, run `terraform refresh` to align with the server revision before re-applying.
+- **Authentication Errors (`Unauthenticated`):** Verify that `NSC_TOKEN`, `token`, or your `oidc_token`/`tenant_id` pair is active and unexpired. Run `nsc login` to refresh CLI credentials if relying on defaults.
+- **Permission Errors (`PermissionDenied`):** Ensure your actor token holds necessary tenant permissions (e.g., `github/runner-profile` `manage`, `buildkite/queue` `manage`, `vault/object` `manage`, `iam/tenant-group` `manage`, `issue_federation`, or partner credentials).
+- **Regional Routing Failures:** If compute, storage, usage, or builder data sources fail to resolve, verify that `compute_endpoint` points to a valid regional endpoint (e.g., `https://eu.compute.namespaceapis.com:443`).
+- **Revision Conflicts (`FailedPrecondition` / `Aborted`):** If a resource update (including `namespace_vault_secret` `if_version_matches`) fails due to a concurrent modification, run `terraform refresh` to align with the server revision before re-applying.

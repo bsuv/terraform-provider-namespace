@@ -12,14 +12,17 @@ const (
 	RPCImageServiceListBaseImages  = "ImageService.ListBaseImages"
 
 	// IAM Tenant Management, Membership & Ephemeral Tokens (iamv1beta)
-	RPCTenantServiceEnsureTenantGroup            = "TenantService.EnsureTenantGroup"
-	RPCTenantServiceDescribeTenantGroup          = "TenantService.DescribeTenantGroup"
-	RPCTenantServiceListTenantGroups             = "TenantService.ListTenantGroups"
-	RPCTenantServiceDeleteTenantGroup            = "TenantService.DeleteTenantGroup"
-	RPCTenantServiceIssueTenantClientCertificate = "TenantService.IssueTenantClientCertificate"
-	RPCTenantMembershipServiceListTenantMembers  = "TenantMembershipService.ListTenantMembers"
-	RPCTokenServiceIssueTenantToken              = "TokenService.IssueTenantToken"
-	RPCTokenServiceIssueIdToken                  = "TokenService.IssueIdToken"
+	RPCTenantServiceEnsureTenantGroup                = "TenantService.EnsureTenantGroup"
+	RPCTenantServiceDescribeTenantGroup              = "TenantService.DescribeTenantGroup"
+	RPCTenantServiceListTenantGroups                 = "TenantService.ListTenantGroups"
+	RPCTenantServiceDeleteTenantGroup                = "TenantService.DeleteTenantGroup"
+	RPCTenantServiceIssueTenantClientCertificate     = "TenantService.IssueTenantClientCertificate"
+	RPCTenantServiceExchangeTenantTokenForClientCert = "TenantService.ExchangeTenantTokenForClientCert"
+	RPCTenantMembershipServiceListTenantMembers      = "TenantMembershipService.ListTenantMembers"
+	RPCTokenServiceIssueTenantToken                  = "TokenService.IssueTenantToken"
+	RPCTokenServiceIssueIdToken                      = "TokenService.IssueIdToken"
+	RPCTokenServiceIssueTenantTokenWithOIDC          = "TokenService.IssueTenantTokenWithOIDC"
+	RPCTokenServiceListRevokableTokens               = "TokenService.ListRevokableTokens"
 
 	// Container Registry (registryv1beta)
 	RPCContainerRegistryServiceShareImage             = "ContainerRegistryService.ShareImage"
@@ -31,21 +34,43 @@ const (
 	RPCContainerRegistryServiceUpdateRepositoryPolicy = "ContainerRegistryService.UpdateRepositoryPolicy"
 	RPCContainerRegistryServiceGetImage               = "ContainerRegistryService.GetImage"
 	RPCContainerRegistryServiceListImages             = "ContainerRegistryService.ListImages"
+	RPCContainerRegistryServiceListRepositories       = "ContainerRegistryService.ListRepositories"
+	RPCContainerRegistryServiceListTags               = "ContainerRegistryService.ListTags"
 
-	// Vault Secret Metadata (vaultv1beta)
-	RPCVaultServiceListObjects = "VaultService.ListObjects"
+	// Vault Secrets (vaultv1beta)
+	RPCVaultServiceListObjects    = "VaultService.ListObjects"
+	RPCVaultServiceCreateObject   = "VaultService.CreateObject"
+	RPCVaultServiceUpdateObject   = "VaultService.UpdateObject"
+	RPCVaultServiceDescribeObject = "VaultService.DescribeObject"
+	RPCVaultServiceDeleteObject   = "VaultService.DeleteObject"
 
-	// Integration Build Caches (bazelv1beta, gradlev1beta, httpcachev1beta)
+	// Integration Build Caches & Bazel RBE (bazelv1beta, gradlev1beta, httpcachev1beta)
 	RPCBazelCacheServiceEnsureBazelCache   = "BazelCacheService.EnsureBazelCache"
+	RPCBazelServiceEnsureCluster           = "BazelService.EnsureCluster"
+	RPCBazelServiceEnsureStorageCluster    = "BazelService.EnsureStorageCluster"
 	RPCGradleCacheServiceEnsureGradleCache = "GradleCacheService.EnsureGradleCache"
 	RPCHttpCacheServiceEnsureHttpCache     = "HttpCacheService.EnsureHttpCache"
 
-	// Compute, Storage & Builder Infrastructure (computev1beta, builderv1beta)
-	RPCStorageServiceGetVolumeTagSummary      = "StorageService.GetVolumeTagSummary"
-	RPCStorageServiceDescribePersistentVolume = "StorageService.DescribePersistentVolume"
-	RPCComputeServiceGetNetworkConfiguration  = "ComputeService.GetNetworkConfiguration"
-	RPCBuilderServiceGetBuilderConfiguration  = "BuilderService.GetBuilderConfiguration"
-	RPCBuilderServiceGetBuilderUsage          = "BuilderService.GetBuilderUsage"
+	// Compute, Storage, Usage & Builder Infrastructure (computev1beta, builderv1beta)
+	RPCStorageServiceGetVolumeTagSummary              = "StorageService.GetVolumeTagSummary"
+	RPCStorageServiceDescribePersistentVolume         = "StorageService.DescribePersistentVolume"
+	RPCStorageServiceListPersistentVolumes            = "StorageService.ListPersistentVolumes"
+	RPCStorageServiceListPersistentVolumeSnapshots    = "StorageService.ListPersistentVolumeSnapshots"
+	RPCStorageServiceDescribePersistentVolumeSnapshot = "StorageService.DescribePersistentVolumeSnapshot"
+	RPCStorageServiceListVolumeTagSummaries           = "StorageService.ListVolumeTagSummaries"
+	RPCUsageServiceGetConcurrency                     = "UsageService.GetConcurrency"
+	RPCComputeServiceGetNetworkConfiguration          = "ComputeService.GetNetworkConfiguration"
+	RPCBuilderServiceGetBuilderConfiguration          = "BuilderService.GetBuilderConfiguration"
+	RPCBuilderServiceGetBuilderUsage                  = "BuilderService.GetBuilderUsage"
+
+	// Buildkite Queues (buildkite)
+	RPCQueueServiceGetQueue    = "QueueService.GetQueue"
+	RPCQueueServiceListQueues  = "QueueService.ListQueues"
+	RPCQueueServiceUpdateQueue = "QueueService.UpdateQueue"
+
+	// Network Egress Policies (networkv1beta)
+	RPCEgressPolicyServiceGetEgressPolicy    = "EgressPolicyService.GetEgressPolicy"
+	RPCEgressPolicyServiceListEgressPolicies = "EgressPolicyService.ListEgressPolicies"
 
 	// General & Composite RPC identifiers used in test lifecycle verification
 	RPCGeneralProvider                                      = "General Provider RPC"

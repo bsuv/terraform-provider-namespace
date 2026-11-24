@@ -347,7 +347,7 @@ func TestEmpirical_Area3_EagerTokenValidation(t *testing.T) {
 			}
 
 			// Test via NSC_TOKEN_FILE environment variable
-			t.Setenv("NSC_TOKEN", "")
+			clearAuthEnv(t)
 			t.Setenv("NSC_TOKEN_FILE", filePath)
 			_, errEnv := client.ResolveTokenSource(ctx, client.AuthConfig{})
 			if errEnv == nil {
@@ -361,6 +361,8 @@ func TestEmpirical_Area3_EagerTokenValidation(t *testing.T) {
 		t.Run("ProviderConfigure_"+tc.name, func(t *testing.T) {
 			t.Setenv("NSC_TOKEN", "")
 			t.Setenv("NSC_TOKEN_FILE", "")
+			t.Setenv("NSC_OIDC_TOKEN", "")
+			t.Setenv("NSC_TENANT_ID", "")
 
 			filePath := filepath.Join(tmpDir, "p_"+strings.ReplaceAll(tc.name, " ", "_")+".json")
 			if err := os.WriteFile(filePath, []byte(tc.content), 0600); err != nil {
@@ -665,6 +667,8 @@ func makeEmpiricalProviderConfig(ctx context.Context, p provider.Provider, value
 	attrTypes := map[string]tftypes.Type{
 		"token":            tftypes.String,
 		"token_file":       tftypes.String,
+		"oidc_token":       tftypes.String,
+		"tenant_id":        tftypes.String,
 		"global_endpoint":  tftypes.String,
 		"iam_endpoint":     tftypes.String,
 		"compute_endpoint": tftypes.String,

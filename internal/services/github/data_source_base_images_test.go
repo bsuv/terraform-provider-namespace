@@ -3,6 +3,7 @@ package github_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 
 	githubv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/github/v1beta"
@@ -669,5 +670,87 @@ func TestBaseImagesDataSource_Read_NullListElements(t *testing.T) {
 	}
 	if len(receivedStages) != 1 || receivedStages[0] != imagesv1beta.ReleaseStage_PRODUCTION {
 		t.Fatalf("expected null element to be skipped and receivedStages=[PRODUCTION], got %v", receivedStages)
+	}
+}
+
+type stubBaseImagesClient struct {
+	github.ServiceClient
+	resp *githubv1beta.ListBaseImagesResponse
+}
+
+func (s *stubBaseImagesClient) ListBaseImages(context.Context, *githubv1beta.ListBaseImagesRequest) (*githubv1beta.ListBaseImagesResponse, error) {
+	return s.resp, nil
+}
+
+func TestBaseImagesDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Image.ListBaseImagesFunc = func(ctx context.Context, req *githubv1beta.ListBaseImagesRequest) (*githubv1beta.ListBaseImagesResponse, error) {
+		return nil, status.Error(codes.NotFound, "base images missing")
+	}
+
+	d, schemaResp := setupTestDataSourceBaseImages(t, srv)
+	configModel := github.BaseImagesDataSourceModel{
+		ID:            types.StringNull(),
+		Labels:        types.ListNull(types.StringType),
+		ReleaseStages: types.ListNull(types.StringType),
+		Images:        nil,
+	}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &configModel)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on NotFound")
+	}
+}
+
+func TestBaseImagesDataSource_ConcurrentRead_NoSliceMutationRace(t *testing.T) {
+	ctx := context.Background()
+	imgs := sampleBaseImages()
+	imgZ := imgs[0]
+	imgA := imgs[1]
+	if imgZ.GetLabel() < imgA.GetLabel() {
+		imgZ, imgA = imgA, imgZ
+	}
+	sharedSlice := []*githubv1beta.RunnerBaseImage{imgZ, nil, imgA}
+	sharedResp := &githubv1beta.ListBaseImagesResponse{Images: sharedSlice}
+
+	d := github.NewBaseImagesDataSourceWithClient(&stubBaseImagesClient{resp: sharedResp})
+	var schemaResp datasource.SchemaResponse
+	d.Schema(ctx, datasource.SchemaRequest{}, &schemaResp)
+
+	configModel := github.BaseImagesDataSourceModel{
+		ID:            types.StringNull(),
+		Labels:        types.ListNull(types.StringType),
+		ReleaseStages: types.ListNull(types.StringType),
+		Images:        nil,
+	}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &configModel)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+			d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+			if resp.Diagnostics.HasError() {
+				t.Errorf("unexpected diagnostics: %v", resp.Diagnostics)
+				return
+			}
+			var got github.BaseImagesDataSourceModel
+			_ = resp.State.Get(ctx, &got)
+			if len(got.Images) != 2 || got.Images[0].Label.ValueString() != imgA.GetLabel() || got.Images[1].Label.ValueString() != imgZ.GetLabel() {
+				t.Errorf("unexpected sorted base images: %+v", got.Images)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if sharedSlice[0] != imgZ || sharedSlice[1] != nil || sharedSlice[2] != imgA {
+		t.Fatalf("caller slice was mutated in place: %v", sharedSlice)
 	}
 }

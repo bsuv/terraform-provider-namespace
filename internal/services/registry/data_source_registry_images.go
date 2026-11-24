@@ -120,42 +120,7 @@ func (d *registryImagesDataSource) Schema(ctx context.Context, req datasource.Sc
 				Description: "List of container images in the repository, sorted deterministically.",
 				Computed:    true,
 				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"repository": schema.StringAttribute{
-							Description: "Repository name.",
-							Computed:    true,
-						},
-						"digest": schema.StringAttribute{
-							Description: "Image sha256 digest.",
-							Computed:    true,
-						},
-						"created_at": schema.StringAttribute{
-							Description: "RFC3339 creation timestamp.",
-							Computed:    true,
-						},
-						"expires_at": schema.StringAttribute{
-							Description: "RFC3339 expiration timestamp, if set.",
-							Computed:    true,
-						},
-						"deleted_at": schema.StringAttribute{
-							Description: "RFC3339 deletion timestamp, if the image has been soft-deleted.",
-							Computed:    true,
-						},
-						"size_bytes": schema.Int64Attribute{
-							Description: "Total image size in bytes.",
-							Computed:    true,
-						},
-						"labels": schema.MapAttribute{
-							Description: "Key-value labels attached to the image.",
-							ElementType: types.StringType,
-							Computed:    true,
-						},
-						"tags": schema.ListAttribute{
-							Description: "Tags associated with this image digest, sorted alphabetically.",
-							ElementType: types.StringType,
-							Computed:    true,
-						},
-					},
+					Attributes: imageEntrySchemaAttributes(),
 				},
 			},
 		},
@@ -270,6 +235,11 @@ func (d *registryImagesDataSource) Read(ctx context.Context, req datasource.Read
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	repo := config.Repository.ValueString()
 	if repo == "" {
 		resp.Diagnostics.AddError(
@@ -374,23 +344,39 @@ func (d *registryImagesDataSource) Read(ctx context.Context, req datasource.Read
 
 	images, err := tfutil.PaginateAll(ctx, fetcher)
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_registry_images")
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Registry Images Not Found", "No registry images found for repository %q: %s", repo, err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_registry_images") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Registry Images Not Found", "No registry images found for repository %q: %s", repo, err.Error())
+		}
 		return
 	}
 
-	// Deterministic sorting: CreatedAt ascending, then Digest ascending
-	sort.Slice(images, func(i, j int) bool {
-		secI := images[i].GetCreatedAt().GetSeconds()
-		secJ := images[j].GetCreatedAt().GetSeconds()
+	nonNilImages := make([]*registryv1beta.Image, 0, len(images))
+	for _, img := range images {
+		if img != nil {
+			nonNilImages = append(nonNilImages, img)
+		}
+	}
+
+	// Deterministic sorting: CreatedAt ascending, then Repository ascending, then Digest ascending
+	sort.SliceStable(nonNilImages, func(i, j int) bool {
+		secI := nonNilImages[i].GetCreatedAt().GetSeconds()
+		secJ := nonNilImages[j].GetCreatedAt().GetSeconds()
 		if secI != secJ {
 			return secI < secJ
 		}
-		nanosI := images[i].GetCreatedAt().GetNanos()
-		nanosJ := images[j].GetCreatedAt().GetNanos()
+		nanosI := nonNilImages[i].GetCreatedAt().GetNanos()
+		nanosJ := nonNilImages[j].GetCreatedAt().GetNanos()
 		if nanosI != nanosJ {
 			return nanosI < nanosJ
 		}
-		return images[i].GetDigest() < images[j].GetDigest()
+		if nonNilImages[i].GetRepository() != nonNilImages[j].GetRepository() {
+			return nonNilImages[i].GetRepository() < nonNilImages[j].GetRepository()
+		}
+		return nonNilImages[i].GetDigest() < nonNilImages[j].GetDigest()
 	})
 
 	var state RegistryImagesDataSourceModel
@@ -399,39 +385,13 @@ func (d *registryImagesDataSource) Read(ctx context.Context, req datasource.Read
 	state.DeletionFilter = config.DeletionFilter
 	state.ExpiresAt = config.ExpiresAt
 
-	imageList := make([]RegistryImageEntryModel, 0, len(images))
-	for _, img := range images {
-		rawTags := make([]string, len(img.GetTags()))
-		copy(rawTags, img.GetTags())
-		sort.Strings(rawTags)
-
-		tagsList := make([]types.String, 0, len(rawTags))
-		for _, t := range rawTags {
-			tagsList = append(tagsList, types.StringValue(t))
-		}
-
-		sizeBytes := int64(0)
-		if sizes := img.GetSizes(); sizes != nil {
-			sizeBytes = sizes.GetTotal()
-		}
-
-		labelsVal, labelDiags := flattenImageLabels(ctx, img.GetLabels())
-		resp.Diagnostics.Append(labelDiags...)
+	imageList := make([]RegistryImageEntryModel, 0, len(nonNilImages))
+	for _, img := range nonNilImages {
+		entry, entryDiags := flattenImageEntry(ctx, img)
+		resp.Diagnostics.Append(entryDiags...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-
-		entry := RegistryImageEntryModel{
-			Repository: types.StringValue(img.GetRepository()),
-			Digest:     types.StringValue(img.GetDigest()),
-			CreatedAt:  tfutil.TimestampToTFString(img.GetCreatedAt()),
-			ExpiresAt:  tfutil.TimestampToTFString(img.GetExpiresAt()),
-			DeletedAt:  tfutil.TimestampToTFString(img.GetDeletedAt()),
-			SizeBytes:  types.Int64Value(sizeBytes),
-			Labels:     labelsVal,
-			Tags:       tagsList,
-		}
-
 		imageList = append(imageList, entry)
 	}
 

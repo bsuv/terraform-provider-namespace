@@ -14,10 +14,14 @@ type ServiceClient interface {
 	EnsureTenantGroup(ctx context.Context, req *iamv1beta.EnsureTenantGroupRequest) (*iamv1beta.TenantGroupResponse, error)
 	DescribeTenantGroup(ctx context.Context, req *iamv1beta.TenantGroupReference) (*iamv1beta.DescribeTenantGroupResponse, error)
 	DeleteTenantGroup(ctx context.Context, req *iamv1beta.TenantGroupReference) (*emptypb.Empty, error)
+	ListTenantGroups(ctx context.Context, req *iamv1beta.ListTenantGroupsRequest) (*iamv1beta.ListTenantGroupsResponse, error)
 	ListTenantMembers(ctx context.Context, req *iamv1beta.ListTenantMembersRequest) (*iamv1beta.ListTenantMembersResponse, error)
 	IssueTenantToken(ctx context.Context, req *iamv1beta.IssueTenantTokenRequest) (*iamv1beta.IssueTenantTokenResponse, error)
+	IssueTenantTokenWithOIDC(ctx context.Context, req *iamv1beta.IssueTenantTokenWithOIDCRequest) (*iamv1beta.IssueTenantTokenResponse, error)
 	IssueIdToken(ctx context.Context, req *iamv1beta.IssueIdTokenRequest) (*iamv1beta.IssueIdTokenResponse, error)
 	IssueTenantClientCertificate(ctx context.Context, req *iamv1beta.IssueTenantClientCertificateRequest) (*iamv1beta.IssueTenantClientCertificateResponse, error)
+	ExchangeTenantTokenForClientCert(ctx context.Context, req *iamv1beta.ExchangeTenantTokenForClientCertRequest) (*iamv1beta.ExchangeTenantTokenForClientCertResponse, error)
+	ListRevokableTokens(ctx context.Context, req *iamv1beta.ListRevokableTokensRequest) (*iamv1beta.ListRevokableTokensResponse, error)
 }
 
 // DomainClient adapts *client.Client to ServiceClient applying RPC policies.
@@ -104,5 +108,49 @@ func (d *DomainClient) IssueTenantClientCertificate(ctx context.Context, req *ia
 	}
 	return client.ExecuteTokenIssuance(ctx, func(callCtx context.Context) (*iamv1beta.IssueTenantClientCertificateResponse, error) {
 		return cli.IssueTenantClientCertificate(callCtx, req)
+	})
+}
+
+// ExchangeTenantTokenForClientCert exchanges tenant Bearer credentials for an X.509 client certificate (30s deadline, fail-fast).
+func (d *DomainClient) ExchangeTenantTokenForClientCert(ctx context.Context, req *iamv1beta.ExchangeTenantTokenForClientCertRequest) (*iamv1beta.ExchangeTenantTokenForClientCertResponse, error) {
+	cli, err := d.client.TenantClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecuteTokenIssuance(ctx, func(callCtx context.Context) (*iamv1beta.ExchangeTenantTokenForClientCertResponse, error) {
+		return cli.ExchangeTenantTokenForClientCert(callCtx, req)
+	})
+}
+
+// IssueTenantTokenWithOIDC exchanges an external OIDC token for a tenant Bearer token without sending provider Bearer credentials (30s deadline, fail-fast).
+func (d *DomainClient) IssueTenantTokenWithOIDC(ctx context.Context, req *iamv1beta.IssueTenantTokenWithOIDCRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
+	cli, err := d.client.UnauthenticatedTokenClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecuteTokenIssuance(ctx, func(callCtx context.Context) (*iamv1beta.IssueTenantTokenResponse, error) {
+		return cli.IssueTenantTokenWithOIDC(callCtx, req)
+	})
+}
+
+// ListTenantGroups lists all tenant groups owned by the partner account with idempotent read retry policy.
+func (d *DomainClient) ListTenantGroups(ctx context.Context, req *iamv1beta.ListTenantGroupsRequest) (*iamv1beta.ListTenantGroupsResponse, error) {
+	cli, err := d.client.TenantClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecuteIdempotentRead(ctx, func(callCtx context.Context) (*iamv1beta.ListTenantGroupsResponse, error) {
+		return cli.ListTenantGroups(callCtx, req)
+	})
+}
+
+// ListRevokableTokens lists revokable tokens for the authenticated tenant with paginated read retry policy.
+func (d *DomainClient) ListRevokableTokens(ctx context.Context, req *iamv1beta.ListRevokableTokensRequest) (*iamv1beta.ListRevokableTokensResponse, error) {
+	cli, err := d.client.TokenClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecutePaginatedRead(ctx, func(callCtx context.Context) (*iamv1beta.ListRevokableTokensResponse, error) {
+		return cli.ListRevokableTokens(callCtx, req)
 	})
 }

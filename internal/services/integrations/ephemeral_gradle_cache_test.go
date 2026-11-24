@@ -433,3 +433,59 @@ func TestGradleCacheEphemeralResource_Open_UnconfiguredClient(t *testing.T) {
 		t.Fatalf("expected error for unconfigured client")
 	}
 }
+
+func TestGradleCacheEphemeralResource_Open_NilAndEmptyResponseErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		resp *gradlev1beta.EnsureGradleCacheResponse
+	}{
+		{name: "nil_response", resp: nil},
+		{name: "empty_response", resp: &gradlev1beta.EnsureGradleCacheResponse{}},
+		{name: "whitespace_endpoint", resp: &gradlev1beta.EnsureGradleCacheResponse{CacheEndpointUrl: "  \t ", Username: "u", Password: "p"}},
+		{name: "empty_username", resp: &gradlev1beta.EnsureGradleCacheResponse{CacheEndpointUrl: "https://gradle.ns:443", Username: " ", Password: "p"}},
+		{name: "empty_password", resp: &gradlev1beta.EnsureGradleCacheResponse{CacheEndpointUrl: "https://gradle.ns:443", Username: "u", Password: "\n\t"}},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &stubBazelServiceClient{
+				ensureGradleCacheFunc: func(ctx context.Context, req *gradlev1beta.EnsureGradleCacheRequest) (*gradlev1beta.EnsureGradleCacheResponse, error) {
+					return tc.resp, nil
+				},
+			}
+			r := integrations.NewGradleCacheEphemeralResourceWithClient(stub)
+			ctx := context.Background()
+			var schemaResp ephemeral.SchemaResponse
+			r.Schema(ctx, ephemeral.SchemaRequest{}, &schemaResp)
+
+			inputModel := integrations.GradleCacheEphemeralModel{
+				Name:             types.StringValue("ci-cache"),
+				Site:             types.StringNull(),
+				CacheEndpointURL: types.StringNull(),
+				Username:         types.StringNull(),
+				Password:         types.StringNull(),
+				ExpiresAt:        types.StringNull(),
+			}
+			stateVal := tfsdk.State{Schema: schemaResp.Schema}
+			if diags := stateVal.Set(ctx, &inputModel); diags.HasError() {
+				t.Fatalf("prepare config: %v", diags)
+			}
+
+			var openResp ephemeral.OpenResponse
+			openResp.Result = tfsdk.EphemeralResultData{Schema: schemaResp.Schema}
+			r.Open(ctx, ephemeral.OpenRequest{
+				Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: stateVal.Raw},
+			}, &openResp)
+			if !openResp.Diagnostics.HasError() {
+				t.Fatalf("expected error diagnostic for %s", tc.name)
+			}
+			if got := openResp.Diagnostics.Errors()[0].Summary(); got != "API Response Error" {
+				t.Fatalf("expected API Response Error summary, got %q", got)
+			}
+		})
+	}
+}

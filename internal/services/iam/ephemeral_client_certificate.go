@@ -3,6 +3,7 @@ package iam
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
@@ -345,10 +346,14 @@ func (e *clientCertificateEphemeralResource) Open(ctx context.Context, req ephem
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "open", "namespace_client_certificate")
 		return
 	}
+	if certResp == nil || strings.TrimSpace(certResp.GetClientCertificatePem()) == "" {
+		resp.Diagnostics.AddError("API Response Error", "IssueTenantClientCertificate returned an empty client certificate.")
+		return
+	}
 
-	data.ClientCertificatePEM = types.StringValue(certResp.ClientCertificatePem)
-	if certResp.PrivateKeyPem != "" {
-		data.PrivateKeyPEM = types.StringValue(certResp.PrivateKeyPem)
+	data.ClientCertificatePEM = types.StringValue(certResp.GetClientCertificatePem())
+	if certResp.GetPrivateKeyPem() != "" {
+		data.PrivateKeyPEM = types.StringValue(certResp.GetPrivateKeyPem())
 	} else {
 		data.PrivateKeyPEM = types.StringNull()
 	}

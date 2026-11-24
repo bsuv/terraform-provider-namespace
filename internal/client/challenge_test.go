@@ -41,8 +41,7 @@ func TestChallenge_TokenPrecedence_Adversarial(t *testing.T) {
 	nonExistentFile := filepath.Join(tmpDir, "non_existent_token.json")
 
 	t.Run("Whitespace token falls through to TokenFile", func(t *testing.T) {
-		t.Setenv("NSC_TOKEN", "")
-		t.Setenv("NSC_TOKEN_FILE", "")
+		clearAuthEnv(t)
 
 		cfg := client.AuthConfig{
 			Token:     "   \t\n  ",
@@ -59,8 +58,8 @@ func TestChallenge_TokenPrecedence_Adversarial(t *testing.T) {
 	})
 
 	t.Run("Whitespace token and whitespace token_file falls through to NSC_TOKEN", func(t *testing.T) {
+		clearAuthEnv(t)
 		t.Setenv("NSC_TOKEN", "token_from_env_var")
-		t.Setenv("NSC_TOKEN_FILE", "")
 
 		cfg := client.AuthConfig{
 			Token:     " \t ",
@@ -77,6 +76,7 @@ func TestChallenge_TokenPrecedence_Adversarial(t *testing.T) {
 	})
 
 	t.Run("Whitespace NSC_TOKEN falls through to NSC_TOKEN_FILE", func(t *testing.T) {
+		clearAuthEnv(t)
 		t.Setenv("NSC_TOKEN", "   \t  ")
 		t.Setenv("NSC_TOKEN_FILE", validFileToken)
 
@@ -92,6 +92,7 @@ func TestChallenge_TokenPrecedence_Adversarial(t *testing.T) {
 	})
 
 	t.Run("Non-existent TokenFile returns error immediately without falling through to NSC_TOKEN", func(t *testing.T) {
+		clearAuthEnv(t)
 		t.Setenv("NSC_TOKEN", "token_from_env_should_be_ignored")
 
 		cfg := client.AuthConfig{
@@ -107,7 +108,7 @@ func TestChallenge_TokenPrecedence_Adversarial(t *testing.T) {
 	})
 
 	t.Run("Non-existent NSC_TOKEN_FILE returns error immediately without falling through to auth.LoadDefaults", func(t *testing.T) {
-		t.Setenv("NSC_TOKEN", "")
+		clearAuthEnv(t)
 		t.Setenv("NSC_TOKEN_FILE", nonExistentFile)
 
 		cfg := client.AuthConfig{}
@@ -206,7 +207,7 @@ func TestChallenge_TokenPrecedence_Adversarial(t *testing.T) {
 			t.Fatalf("failed to create env session token file: %v", err)
 		}
 
-		t.Setenv("NSC_TOKEN", "")
+		clearAuthEnv(t)
 		t.Setenv("NSC_TOKEN_FILE", sessionTokenFile)
 
 		cfg := client.AuthConfig{}

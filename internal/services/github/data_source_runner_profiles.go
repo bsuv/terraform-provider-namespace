@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"sort"
 
+	githubv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/github/v1beta"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
+	"github.com/bsuv/terraform-provider-namespace/internal/tfutil"
 )
 
 var (
@@ -311,15 +313,44 @@ func (d *runnerProfilesDataSource) Configure(ctx context.Context, req datasource
 }
 
 func (d *runnerProfilesDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
-	listResp, err := d.client.ListProfiles(ctx, &emptypb.Empty{})
-	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_github_runner_profiles")
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
 		return
 	}
 
-	profiles := listResp.GetProfiles()
-	sort.Slice(profiles, func(i, j int) bool {
-		return profiles[i].GetProfileId() < profiles[j].GetProfileId()
+	listResp, err := d.client.ListProfiles(ctx, &emptypb.Empty{})
+	if err != nil {
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Runner Profiles Not Found", "Failed to list runner profiles: %s", err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_github_runner_profiles") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Runner Profiles Not Found", "Failed to list runner profiles: %s", err.Error())
+		}
+		return
+	}
+
+	rawProfiles := listResp.GetProfiles()
+	profiles := make([]*githubv1beta.RunnerProfileWithStatus, 0, len(rawProfiles))
+	for _, p := range rawProfiles {
+		if p != nil {
+			profiles = append(profiles, p)
+		}
+	}
+
+	sort.SliceStable(profiles, func(i, j int) bool {
+		if profiles[i].GetProfileId() != profiles[j].GetProfileId() {
+			return profiles[i].GetProfileId() < profiles[j].GetProfileId()
+		}
+		if profiles[i].GetSpec().GetTag() != profiles[j].GetSpec().GetTag() {
+			return profiles[i].GetSpec().GetTag() < profiles[j].GetSpec().GetTag()
+		}
+		ci := profiles[i].GetCreatedAt()
+		cj := profiles[j].GetCreatedAt()
+		if ci.GetSeconds() != cj.GetSeconds() {
+			return ci.GetSeconds() < cj.GetSeconds()
+		}
+		return ci.GetNanos() < cj.GetNanos()
 	})
 
 	var resultProfiles []RunnerProfileResourceModel

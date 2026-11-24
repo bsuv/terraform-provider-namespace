@@ -404,3 +404,95 @@ func TestBazelCacheEphemeralResource_Open_UnconfiguredClient(t *testing.T) {
 		t.Fatalf("expected error for unconfigured client")
 	}
 }
+
+func TestBazelCacheEphemeralResource_Open_NilAndEmptyResponseErrors(t *testing.T) {
+	t.Parallel()
+
+	openWithResp := func(t *testing.T, resp *bazelv1beta.EnsureBazelCacheResponse) ephemeral.OpenResponse {
+		t.Helper()
+		stub := &stubBazelServiceClient{
+			ensureBazelCacheFunc: func(ctx context.Context, req *bazelv1beta.EnsureBazelCacheRequest) (*bazelv1beta.EnsureBazelCacheResponse, error) {
+				return resp, nil
+			},
+		}
+		r := integrations.NewBazelCacheEphemeralResourceWithClient(stub)
+		ctx := context.Background()
+		var schemaResp ephemeral.SchemaResponse
+		r.Schema(ctx, ephemeral.SchemaRequest{}, &schemaResp)
+
+		inputModel := integrations.BazelCacheEphemeralModel{
+			Key:                     types.StringValue("ci"),
+			Version:                 types.Int64Null(),
+			Site:                    types.StringNull(),
+			EnableRemoteAssetAPI:    types.BoolNull(),
+			ExperimentalDirectMTLS:  types.BoolNull(),
+			ExperimentalCacheName:   types.StringNull(),
+			CacheEndpoint:           types.StringNull(),
+			HttpsMtlsCacheEndpoint:  types.StringNull(),
+			HttpsCacheEndpoint:      types.StringNull(),
+			ServerCAPEM:             types.StringNull(),
+			ClientCertPEM:           types.StringNull(),
+			ClientKeyPEM:            types.StringNull(),
+			ExpiresAt:               types.StringNull(),
+			CredentialHelperDomains: types.ListNull(types.StringType),
+			BuildEventEndpoint:      types.StringNull(),
+			RemoteAssetEndpoint:     types.StringNull(),
+			UseWorkloadMTLS:         types.BoolNull(),
+		}
+		stateVal := tfsdk.State{Schema: schemaResp.Schema}
+		if diags := stateVal.Set(ctx, &inputModel); diags.HasError() {
+			t.Fatalf("prepare config: %v", diags)
+		}
+
+		var openResp ephemeral.OpenResponse
+		openResp.Result = tfsdk.EphemeralResultData{Schema: schemaResp.Schema}
+		r.Open(ctx, ephemeral.OpenRequest{
+			Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: stateVal.Raw},
+		}, &openResp)
+		return openResp
+	}
+
+	failCases := []struct {
+		name string
+		resp *bazelv1beta.EnsureBazelCacheResponse
+	}{
+		{name: "nil_response", resp: nil},
+		{name: "empty_response", resp: &bazelv1beta.EnsureBazelCacheResponse{}},
+		{name: "whitespace_cache_endpoint", resp: &bazelv1beta.EnsureBazelCacheResponse{CacheEndpoint: "  \t\n ", ClientCertPem: "mock-cert", ClientKeyPem: "mock-key"}},
+		{name: "missing_client_cert_without_workload_mtls", resp: &bazelv1beta.EnsureBazelCacheResponse{CacheEndpoint: "grpcs://bazel.ns:443", ClientCertPem: "   ", ClientKeyPem: "mock-key"}},
+		{name: "missing_client_key_without_workload_mtls", resp: &bazelv1beta.EnsureBazelCacheResponse{CacheEndpoint: "grpcs://bazel.ns:443", ClientCertPem: "mock-cert", ClientKeyPem: ""}},
+		{name: "workload_mtls_empty_cache_endpoint_fails", resp: &bazelv1beta.EnsureBazelCacheResponse{CacheEndpoint: "   ", UseWorkloadMtls: true}},
+	}
+
+	for _, tc := range failCases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			openResp := openWithResp(t, tc.resp)
+			if !openResp.Diagnostics.HasError() {
+				t.Fatalf("expected error diagnostic for %s", tc.name)
+			}
+			if got := openResp.Diagnostics.Errors()[0].Summary(); got != "API Response Error" {
+				t.Fatalf("expected API Response Error summary, got %q", got)
+			}
+		})
+	}
+
+	t.Run("workload_mtls_allows_empty_cert_and_key", func(t *testing.T) {
+		t.Parallel()
+		openResp := openWithResp(t, &bazelv1beta.EnsureBazelCacheResponse{
+			CacheEndpoint:   "grpcs://bazel-workload.ns:443",
+			UseWorkloadMtls: true,
+		})
+		if openResp.Diagnostics.HasError() {
+			t.Fatalf("unexpected error for workload mTLS response: %v", openResp.Diagnostics)
+		}
+		var out integrations.BazelCacheEphemeralModel
+		if diags := openResp.Result.Get(context.Background(), &out); diags.HasError() {
+			t.Fatalf("read result: %v", diags)
+		}
+		if out.CacheEndpoint.ValueString() != "grpcs://bazel-workload.ns:443" || !out.UseWorkloadMTLS.ValueBool() {
+			t.Fatalf("unexpected result: %+v", out)
+		}
+	})
+}

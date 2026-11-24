@@ -236,6 +236,11 @@ func (d *baseImagesDataSource) Read(ctx context.Context, req datasource.ReadRequ
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	rpcReq := &githubv1beta.ListBaseImagesRequest{}
 
 	labels, dList := tfToStringSlice(ctx, config.Labels)
@@ -266,13 +271,32 @@ func (d *baseImagesDataSource) Read(ctx context.Context, req datasource.ReadRequ
 
 	listResp, err := d.client.ListBaseImages(ctx, rpcReq)
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_github_base_images")
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Base Images Not Found", "Failed to list base images: %s", err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_github_base_images") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Base Images Not Found", "Failed to list base images: %s", err.Error())
+		}
 		return
 	}
 
-	images := listResp.GetImages()
-	sort.Slice(images, func(i, j int) bool {
-		return images[i].GetLabel() < images[j].GetLabel()
+	rawImages := listResp.GetImages()
+	images := make([]*githubv1beta.RunnerBaseImage, 0, len(rawImages))
+	for _, img := range rawImages {
+		if img != nil {
+			images = append(images, img)
+		}
+	}
+
+	sort.SliceStable(images, func(i, j int) bool {
+		if images[i].GetLabel() != images[j].GetLabel() {
+			return images[i].GetLabel() < images[j].GetLabel()
+		}
+		if images[i].GetImageRef() != images[j].GetImageRef() {
+			return images[i].GetImageRef() < images[j].GetImageRef()
+		}
+		return images[i].GetTitle() < images[j].GetTitle()
 	})
 
 	var resultImages []RunnerBaseImageModel

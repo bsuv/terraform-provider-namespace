@@ -326,6 +326,11 @@ func (d *runnerProfileDataSource) Read(ctx context.Context, req datasource.ReadR
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the data source.")
+		return
+	}
+
 	profileID := config.ProfileID.ValueString()
 	tag := config.Tag.ValueString()
 
@@ -336,7 +341,13 @@ func (d *runnerProfileDataSource) Read(ctx context.Context, req datasource.ReadR
 
 	listResp, err := d.client.ListProfiles(ctx, &emptypb.Empty{})
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_github_runner_profile")
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Runner Profile Not Found", "Failed to list runner profiles: %s", err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_github_runner_profile") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Runner Profile Not Found", "Failed to list runner profiles: %s", err.Error())
+		}
 		return
 	}
 

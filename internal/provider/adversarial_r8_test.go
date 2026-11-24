@@ -16,6 +16,10 @@ type envSnapshot struct {
 	hasToken     bool
 	tokenFile    string
 	hasTokenFile bool
+	oidcToken    string
+	hasOIDCToken bool
+	tenantID     string
+	hasTenantID  bool
 	partner      string
 	hasPartner   bool
 	jwt          string
@@ -25,6 +29,8 @@ type envSnapshot struct {
 func captureSnapshot() envSnapshot {
 	tok, hasTok := os.LookupEnv("NSC_TOKEN")
 	tf, hasTf := os.LookupEnv("NSC_TOKEN_FILE")
+	oidc, hasOIDC := os.LookupEnv("NSC_OIDC_TOKEN")
+	tid, hasTID := os.LookupEnv("NSC_TENANT_ID")
 	pt, hasPt := os.LookupEnv("NSC_PARTNER_TOKEN")
 	jwt, hasJWT := os.LookupEnv("NSC_TRUSTED_JWT")
 	return envSnapshot{
@@ -32,6 +38,10 @@ func captureSnapshot() envSnapshot {
 		hasToken:     hasTok,
 		tokenFile:    tf,
 		hasTokenFile: hasTf,
+		oidcToken:    oidc,
+		hasOIDCToken: hasOIDC,
+		tenantID:     tid,
+		hasTenantID:  hasTID,
 		partner:      pt,
 		hasPartner:   hasPt,
 		jwt:          jwt,
@@ -49,6 +59,16 @@ func applySnapshot(s envSnapshot) {
 		_ = os.Setenv("NSC_TOKEN_FILE", s.tokenFile)
 	} else {
 		_ = os.Unsetenv("NSC_TOKEN_FILE")
+	}
+	if s.hasOIDCToken {
+		_ = os.Setenv("NSC_OIDC_TOKEN", s.oidcToken)
+	} else {
+		_ = os.Unsetenv("NSC_OIDC_TOKEN")
+	}
+	if s.hasTenantID {
+		_ = os.Setenv("NSC_TENANT_ID", s.tenantID)
+	} else {
+		_ = os.Unsetenv("NSC_TENANT_ID")
 	}
 	if s.hasPartner {
 		_ = os.Setenv("NSC_PARTNER_TOKEN", s.partner)
@@ -71,6 +91,14 @@ func assertSnapshotEqual(t *testing.T, expected, actual envSnapshot, label strin
 	if expected.hasTokenFile != actual.hasTokenFile || (expected.hasTokenFile && expected.tokenFile != actual.tokenFile) {
 		t.Fatalf("[%s] NSC_TOKEN_FILE mismatch: expected (has=%v, val=%q), got (has=%v, val=%q)",
 			label, expected.hasTokenFile, expected.tokenFile, actual.hasTokenFile, actual.tokenFile)
+	}
+	if expected.hasOIDCToken != actual.hasOIDCToken || (expected.hasOIDCToken && expected.oidcToken != actual.oidcToken) {
+		t.Fatalf("[%s] NSC_OIDC_TOKEN mismatch: expected (has=%v, val=%q), got (has=%v, val=%q)",
+			label, expected.hasOIDCToken, expected.oidcToken, actual.hasOIDCToken, actual.oidcToken)
+	}
+	if expected.hasTenantID != actual.hasTenantID || (expected.hasTenantID && expected.tenantID != actual.tenantID) {
+		t.Fatalf("[%s] NSC_TENANT_ID mismatch: expected (has=%v, val=%q), got (has=%v, val=%q)",
+			label, expected.hasTenantID, expected.tenantID, actual.hasTenantID, actual.tenantID)
 	}
 	if expected.hasPartner != actual.hasPartner || (expected.hasPartner && expected.partner != actual.partner) {
 		t.Fatalf("[%s] NSC_PARTNER_TOKEN mismatch: expected (has=%v, val=%q), got (has=%v, val=%q)",
@@ -115,6 +143,8 @@ func TestAdversarial_R8_AuthPrecedence_All120PermutationsAndParentEnvIsolation(t
 			fn: func(subT *testing.T) {
 				subT.Setenv("NSC_TOKEN", "env-token-tier3")
 				subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+				subT.Setenv("NSC_OIDC_TOKEN", "")
+				subT.Setenv("NSC_TENANT_ID", "")
 				ts, err := client.ResolveTokenSource(ctx, client.AuthConfig{
 					Token:     "explicit-hcl-token-tier1",
 					TokenFile: tokenFile1,
@@ -133,6 +163,8 @@ func TestAdversarial_R8_AuthPrecedence_All120PermutationsAndParentEnvIsolation(t
 			fn: func(subT *testing.T) {
 				subT.Setenv("NSC_TOKEN", "env-token-tier3")
 				subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+				subT.Setenv("NSC_OIDC_TOKEN", "")
+				subT.Setenv("NSC_TENANT_ID", "")
 				ts, err := client.ResolveTokenSource(ctx, client.AuthConfig{
 					TokenFile: tokenFile1,
 				})
@@ -150,6 +182,8 @@ func TestAdversarial_R8_AuthPrecedence_All120PermutationsAndParentEnvIsolation(t
 			fn: func(subT *testing.T) {
 				subT.Setenv("NSC_TOKEN", "env-token-tier3")
 				subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+				subT.Setenv("NSC_OIDC_TOKEN", "")
+				subT.Setenv("NSC_TENANT_ID", "")
 				ts, err := client.ResolveTokenSource(ctx, client.AuthConfig{})
 				if err != nil {
 					subT.Fatalf("Tier 3 ResolveTokenSource failed: %v", err)
@@ -165,6 +199,8 @@ func TestAdversarial_R8_AuthPrecedence_All120PermutationsAndParentEnvIsolation(t
 			fn: func(subT *testing.T) {
 				subT.Setenv("NSC_TOKEN", "")
 				subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+				subT.Setenv("NSC_OIDC_TOKEN", "")
+				subT.Setenv("NSC_TENANT_ID", "")
 				ts, err := client.ResolveTokenSource(ctx, client.AuthConfig{})
 				if err != nil {
 					subT.Fatalf("Tier 4 ResolveTokenSource failed: %v", err)
@@ -180,6 +216,8 @@ func TestAdversarial_R8_AuthPrecedence_All120PermutationsAndParentEnvIsolation(t
 			fn: func(subT *testing.T) {
 				subT.Setenv("NSC_TOKEN", "")
 				subT.Setenv("NSC_TOKEN_FILE", "")
+				subT.Setenv("NSC_OIDC_TOKEN", "")
+				subT.Setenv("NSC_TENANT_ID", "")
 				_, _ = client.ResolveTokenSource(ctx, client.AuthConfig{})
 			},
 		},

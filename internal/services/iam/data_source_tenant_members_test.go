@@ -228,3 +228,63 @@ func TestTenantMembersDataSource_Read_Error(t *testing.T) {
 		t.Fatal("expected diagnostic error on PermissionDenied, got none")
 	}
 }
+
+type stubTenantMembersClient struct {
+	iam.ServiceClient
+	resp *iamv1beta.ListTenantMembersResponse
+}
+
+func (s *stubTenantMembersClient) ListTenantMembers(context.Context, *iamv1beta.ListTenantMembersRequest) (*iamv1beta.ListTenantMembersResponse, error) {
+	return s.resp, nil
+}
+
+func TestTenantMembersDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Membership.ListTenantMembersFunc = func(ctx context.Context, req *iamv1beta.ListTenantMembersRequest) (*iamv1beta.ListTenantMembersResponse, error) {
+		return nil, status.Error(codes.NotFound, "tenant members not found")
+	}
+
+	d, schemaResp := setupTestDataSourceTenantMembers(t, srv)
+	configModel := iam.TenantMembersDataSourceModel{ID: types.StringNull(), Members: nil}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &configModel)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on NotFound")
+	}
+}
+
+func TestTenantMembersDataSource_Read_NilResponseAndNilElements(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name      string
+		resp      *iamv1beta.ListTenantMembersResponse
+		wantCount int
+	}{
+		{"nil_response", nil, 0},
+		{"nil_element", &iamv1beta.ListTenantMembersResponse{Members: []*iamv1beta.TenantMember{nil, {UserId: "usr_1", Email: "a@b.c"}}}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := iam.NewTenantMembersDataSourceWithClient(&stubTenantMembersClient{resp: tc.resp})
+			var schemaResp datasource.SchemaResponse
+			d.Schema(ctx, datasource.SchemaRequest{}, &schemaResp)
+			configState := tfsdk.State{Schema: schemaResp.Schema}
+			_ = configState.Set(ctx, &iam.TenantMembersDataSourceModel{ID: types.StringNull(), Members: nil})
+
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+			d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+			}
+			var out iam.TenantMembersDataSourceModel
+			_ = resp.State.Get(ctx, &out)
+			if len(out.Members) != tc.wantCount {
+				t.Fatalf("expected %d members, got %d", tc.wantCount, len(out.Members))
+			}
+		})
+	}
+}

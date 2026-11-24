@@ -126,25 +126,26 @@ func HandleGRPCError(ctx context.Context, err error, diags *diag.Diagnostics, ac
 		detailsStr = "\nDetails:\n- " + strings.Join(detailMsgs, "\n- ")
 	}
 
+	redactedMsg := RedactSecrets(st.Message())
 	summary := fmt.Sprintf("gRPC Error (%s) during %s %s", st.Code(), action, resourceName)
-	detail := fmt.Sprintf("%s%s", st.Message(), detailsStr)
+	detail := fmt.Sprintf("%s%s", redactedMsg, detailsStr)
 
 	switch st.Code() {
 	case codes.FailedPrecondition, codes.Aborted:
 		if isRevisionConflict {
 			summary = fmt.Sprintf("Concurrency Conflict on %s during %s", resourceName, action)
-			detail = fmt.Sprintf("The resource was modified outside of Terraform: %s. Run `terraform refresh` and re-plan.%s", st.Message(), detailsStr)
+			detail = fmt.Sprintf("The resource was modified outside of Terraform: %s. Run `terraform refresh` and re-plan.%s", redactedMsg, detailsStr)
 		}
 	case codes.AlreadyExists:
 		summary = fmt.Sprintf("%s Already Exists during %s", resourceName, action)
 		if resourceName == "namespace_registry_shared_image" {
-			detail = fmt.Sprintf("A shared image reference with identical parameters already exists: %s. Shared images cannot be imported because source repository information is not returned by the API; choose a distinct suffix or unshare the existing image.%s", st.Message(), detailsStr)
+			detail = fmt.Sprintf("A shared image reference with identical parameters already exists: %s. Shared images cannot be imported because source repository information is not returned by the API; choose a distinct suffix or unshare the existing image.%s", redactedMsg, detailsStr)
 		} else {
-			detail = fmt.Sprintf("A resource with the same identifier already exists remotely: %s. Use `terraform import` to manage it.%s", st.Message(), detailsStr)
+			detail = fmt.Sprintf("A resource with the same identifier already exists remotely: %s. Use `terraform import` to manage it.%s", redactedMsg, detailsStr)
 		}
 	case codes.Unauthenticated, codes.PermissionDenied:
 		summary = fmt.Sprintf("Authorization Failure during %s %s", action, resourceName)
-		detail = fmt.Sprintf("Namespace API returned %s: %s. Verify provider credentials and IAM permissions.%s", st.Code(), st.Message(), detailsStr)
+		detail = fmt.Sprintf("Namespace API returned %s: %s. Verify provider credentials and IAM permissions.%s", st.Code(), redactedMsg, detailsStr)
 	}
 
 	diags.AddError(summary, RedactSecrets(detail))

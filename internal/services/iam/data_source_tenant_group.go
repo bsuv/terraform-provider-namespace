@@ -127,6 +127,14 @@ func (d *tenantGroupDataSource) Read(ctx context.Context, req datasource.ReadReq
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError(
+			"Unconfigured Client",
+			"The provider client was not configured before reading the data source.",
+		)
+		return
+	}
+
 	name := config.Name.ValueString()
 	descResp, err := d.client.DescribeTenantGroup(ctx, &iamv1beta.TenantGroupReference{
 		Name: name,
@@ -140,46 +148,64 @@ func (d *tenantGroupDataSource) Read(ctx context.Context, req datasource.ReadReq
 		return
 	}
 
-	rawPolicies := append([]*iamv1beta.TenantGroupPolicy(nil), descResp.Policies...)
-	sort.Slice(rawPolicies, func(i, j int) bool {
-		if rawPolicies[i].Policy != rawPolicies[j].Policy {
-			return rawPolicies[i].Policy < rawPolicies[j].Policy
+	if descResp == nil {
+		resp.Diagnostics.AddError(
+			"API Response Error",
+			"DescribeTenantGroup returned an empty response.",
+		)
+		return
+	}
+
+	rawPolicies := make([]*iamv1beta.TenantGroupPolicy, 0, len(descResp.GetPolicies()))
+	for _, p := range descResp.GetPolicies() {
+		if p != nil {
+			rawPolicies = append(rawPolicies, p)
 		}
-		return rawPolicies[i].Value < rawPolicies[j].Value
+	}
+	sort.Slice(rawPolicies, func(i, j int) bool {
+		if rawPolicies[i].GetPolicy() != rawPolicies[j].GetPolicy() {
+			return rawPolicies[i].GetPolicy() < rawPolicies[j].GetPolicy()
+		}
+		return rawPolicies[i].GetValue() < rawPolicies[j].GetValue()
 	})
 	policies := make([]TenantGroupPolicyModel, 0, len(rawPolicies))
 	for _, p := range rawPolicies {
 		policies = append(policies, TenantGroupPolicyModel{
-			Policy: types.StringValue(p.Policy),
-			Value:  types.StringValue(p.Value),
+			Policy: types.StringValue(p.GetPolicy()),
+			Value:  types.StringValue(p.GetValue()),
 		})
 	}
 
-	rawVersions := append([]*iamv1beta.TenantGroupPolicy(nil), descResp.Versions...)
-	sort.Slice(rawVersions, func(i, j int) bool {
-		if rawVersions[i].Policy != rawVersions[j].Policy {
-			return rawVersions[i].Policy < rawVersions[j].Policy
+	rawVersions := make([]*iamv1beta.TenantGroupPolicy, 0, len(descResp.GetVersions()))
+	for _, v := range descResp.GetVersions() {
+		if v != nil {
+			rawVersions = append(rawVersions, v)
 		}
-		return rawVersions[i].Value < rawVersions[j].Value
+	}
+	sort.Slice(rawVersions, func(i, j int) bool {
+		if rawVersions[i].GetPolicy() != rawVersions[j].GetPolicy() {
+			return rawVersions[i].GetPolicy() < rawVersions[j].GetPolicy()
+		}
+		return rawVersions[i].GetValue() < rawVersions[j].GetValue()
 	})
 	versions := make([]TenantGroupPolicyModel, 0, len(rawVersions))
 	for _, v := range rawVersions {
 		versions = append(versions, TenantGroupPolicyModel{
-			Policy: types.StringValue(v.Policy),
-			Value:  types.StringValue(v.Value),
+			Policy: types.StringValue(v.GetPolicy()),
+			Value:  types.StringValue(v.GetValue()),
 		})
 	}
 
-	rawTenants := append([]string(nil), descResp.EnrolledTenantIds...)
+	rawTenants := append([]string(nil), descResp.GetEnrolledTenantIds()...)
 	sort.Strings(rawTenants)
 	enrolledList, _ := types.ListValueFrom(ctx, types.StringType, rawTenants)
-	if descResp.EnrolledTenantIds == nil {
+	if descResp.GetEnrolledTenantIds() == nil {
 		enrolledList, _ = types.ListValueFrom(ctx, types.StringType, []string{})
 	}
 
 	state := TenantGroupDataSourceModel{
-		ID:                types.StringValue(descResp.Name),
-		Name:              types.StringValue(descResp.Name),
+		ID:                types.StringValue(descResp.GetName()),
+		Name:              types.StringValue(descResp.GetName()),
 		Policies:          policies,
 		EnrolledTenantIDs: enrolledList,
 		Versions:          versions,

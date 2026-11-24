@@ -682,3 +682,107 @@ func TestRegistryImagesDataSource_Read_StatefulMockServer(t *testing.T) {
 		t.Fatalf("expected 2 images in expires_at window, got %d", len(state2.Images))
 	}
 }
+
+type stubRegistryImagesClient struct {
+	registry.ServiceClient
+	listFn func(context.Context, *registryv1beta.ListImagesRequest) (*registryv1beta.ListImagesResponse, error)
+}
+
+func (s *stubRegistryImagesClient) ListImages(ctx context.Context, req *registryv1beta.ListImagesRequest) (*registryv1beta.ListImagesResponse, error) {
+	return s.listFn(ctx, req)
+}
+
+func TestRegistryImagesDataSource_Read_Page1AndPage2NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	leakTok := "nsct_" + "reg_img_p2_leak_12345"
+
+	for _, tc := range []struct {
+		name  string
+		page2 bool
+	}{
+		{"page1_not_found", false},
+		{"page2_not_found", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testutil.NewMockServer()
+			srv.Registry.ListImagesFunc = func(ctx context.Context, req *registryv1beta.ListImagesRequest) (*registryv1beta.ListImagesResponse, error) {
+				if !tc.page2 {
+					return nil, status.Errorf(codes.NotFound, "repo missing %s", leakTok)
+				}
+				if len(req.GetPaginationCursor()) == 0 {
+					return &registryv1beta.ListImagesResponse{
+						Images:           []*registryv1beta.Image{{Repository: "app/web", Digest: "sha256:p1"}},
+						PaginationCursor: []byte("page2"),
+					}, nil
+				}
+				return nil, status.Errorf(codes.NotFound, "page 2 cursor missing %s", leakTok)
+			}
+
+			d, schemaResp := setupTestDataSourceRegistryImages(t, srv)
+			cfg := registry.RegistryImagesDataSourceModel{
+				ID:             types.StringNull(),
+				Repository:     types.StringValue("app/web"),
+				DeletionFilter: types.StringNull(),
+				ExpiresAt:      types.ObjectNull(registry.ExpiresAtFilterAttrTypes),
+			}
+			st := tfsdk.State{Schema: schemaResp.Schema}
+			_ = st.Set(ctx, &cfg)
+
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+			d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: st.Raw}}, resp)
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("expected error diagnostic on NotFound, got none")
+			}
+			if !resp.State.Raw.IsNull() {
+				t.Fatal("expected no partial state committed on NotFound")
+			}
+			for _, diagErr := range resp.Diagnostics.Errors() {
+				if strings.Contains(diagErr.Detail(), leakTok) || strings.Contains(diagErr.Summary(), leakTok) {
+					t.Fatalf("secret leaked in NotFound diagnostic: %s / %s", diagErr.Summary(), diagErr.Detail())
+				}
+			}
+		})
+	}
+}
+
+func TestRegistryImagesDataSource_Read_NilElementsBeforeSort(t *testing.T) {
+	ctx := context.Background()
+	ts := timestamppb.New(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
+
+	d := registry.NewRegistryImagesDataSourceWithClient(&stubRegistryImagesClient{
+		listFn: func(ctx context.Context, req *registryv1beta.ListImagesRequest) (*registryv1beta.ListImagesResponse, error) {
+			return &registryv1beta.ListImagesResponse{
+				Images: []*registryv1beta.Image{
+					{Repository: "app/web", Digest: "sha256:z", CreatedAt: ts},
+					nil,
+					{Repository: "app/web", Digest: "sha256:a", CreatedAt: ts},
+				},
+			}, nil
+		},
+	})
+	var schemaResp datasource.SchemaResponse
+	d.Schema(ctx, datasource.SchemaRequest{}, &schemaResp)
+
+	cfg := registry.RegistryImagesDataSourceModel{
+		ID:             types.StringNull(),
+		Repository:     types.StringValue("app/web"),
+		DeletionFilter: types.StringNull(),
+		ExpiresAt:      types.ObjectNull(registry.ExpiresAtFilterAttrTypes),
+	}
+	st := tfsdk.State{Schema: schemaResp.Schema}
+	_ = st.Set(ctx, &cfg)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: st.Raw}}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics with nil image element: %v", resp.Diagnostics)
+	}
+	var out registry.RegistryImagesDataSourceModel
+	_ = resp.State.Get(ctx, &out)
+	if len(out.Images) != 2 {
+		t.Fatalf("expected 2 non-nil images, got %d", len(out.Images))
+	}
+	if out.Images[0].Digest.ValueString() != "sha256:a" || out.Images[1].Digest.ValueString() != "sha256:z" {
+		t.Fatalf("unexpected sorted order: %+v", out.Images)
+	}
+}

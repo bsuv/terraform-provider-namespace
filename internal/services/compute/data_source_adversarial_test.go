@@ -22,7 +22,7 @@ import (
 	"github.com/bsuv/terraform-provider-namespace/internal/testutil"
 )
 
-// TestCompute_Adversarial_ConcurrentStress tests parallel reads across all 5 compute data sources concurrently.
+// TestCompute_Adversarial_ConcurrentStress tests parallel reads across all 10 compute data sources concurrently.
 func TestCompute_Adversarial_ConcurrentStress(t *testing.T) {
 	ctx := context.Background()
 	srv := testutil.NewMockServer()
@@ -39,6 +39,18 @@ func TestCompute_Adversarial_ConcurrentStress(t *testing.T) {
 		}, nil
 	}
 
+	srv.Storage.ListVolumeTagSummariesFunc = func(ctx context.Context, req *computev1beta.ListVolumeTagSummariesRequest) (*computev1beta.ListVolumeTagSummariesResponse, error) {
+		return &computev1beta.ListVolumeTagSummariesResponse{
+			Summaries: []*computev1beta.TagSummary{
+				{
+					Tag:       "cache-1",
+					SizeMb:    10240,
+					CreatedAt: timestamppb.New(createdTime),
+				},
+			},
+		}, nil
+	}
+
 	srv.Storage.DescribePersistentVolumeFunc = func(ctx context.Context, req *computev1beta.DescribePersistentVolumeRequest) (*computev1beta.DescribePersistentVolumeResponse, error) {
 		return &computev1beta.DescribePersistentVolumeResponse{
 			Volume: &computev1beta.PersistentVolume{
@@ -46,6 +58,67 @@ func TestCompute_Adversarial_ConcurrentStress(t *testing.T) {
 				Tag:       req.GetTag(),
 				SizeMb:    20480,
 				CreatedAt: timestamppb.New(createdTime),
+			},
+		}, nil
+	}
+
+	srv.Storage.ListPersistentVolumesFunc = func(ctx context.Context, req *computev1beta.ListPersistentVolumesRequest) (*computev1beta.ListPersistentVolumesResponse, error) {
+		return &computev1beta.ListPersistentVolumesResponse{
+			Volumes: []*computev1beta.PersistentVolume{
+				{
+					Id:        "vol-list-1",
+					Tag:       req.GetTag(),
+					SizeMb:    20480,
+					CreatedAt: timestamppb.New(createdTime),
+				},
+			},
+		}, nil
+	}
+
+	srv.Storage.ListPersistentVolumeSnapshotsFunc = func(ctx context.Context, req *computev1beta.ListPersistentVolumeSnapshotsRequest) (*computev1beta.ListPersistentVolumeSnapshotsResponse, error) {
+		return &computev1beta.ListPersistentVolumeSnapshotsResponse{
+			Snapshots: []*computev1beta.PersistentVolumeSnapshot{
+				{
+					Id:        "snap-list-1",
+					CreatedAt: timestamppb.New(createdTime),
+					UsedBytes: 1024,
+				},
+			},
+		}, nil
+	}
+
+	srv.Storage.DescribePersistentVolumeSnapshotFunc = func(ctx context.Context, req *computev1beta.DescribePersistentVolumeSnapshotRequest) (*computev1beta.DescribePersistentVolumeSnapshotResponse, error) {
+		return &computev1beta.DescribePersistentVolumeSnapshotResponse{
+			Snapshot: &computev1beta.PersistentVolumeSnapshot{
+				Id:        req.GetId(),
+				CreatedAt: timestamppb.New(createdTime),
+				UsedBytes: 1024,
+			},
+			Usage: &computev1beta.PersistentVolumeSnapshotUsage{
+				SnapshotBlobId: "blob-1",
+				PageCount:      2,
+				PageBytes:      1024,
+			},
+		}, nil
+	}
+
+	srv.Usage.GetConcurrencyFunc = func(ctx context.Context, req *computev1beta.GetConcurrencyRequest) (*computev1beta.GetConcurrencyResponse, error) {
+		return &computev1beta.GetConcurrencyResponse{
+			Concurrency: []*computev1beta.PlatformConcurrency{
+				{
+					Name:      "Linux",
+					Platforms: []string{"linux/amd64"},
+					Limits: &computev1beta.UsagePolicy_ConcurrencyLimits{
+						MaxCpu:           64,
+						MaxMemoryMb:      131072,
+						MaxInstanceCount: 8,
+					},
+					ActiveConcurrency: &computev1beta.PlatformConcurrency_ActiveConcurrency{
+						InstanceCount: 1,
+						Cpu:           4,
+						MemoryMb:      8192,
+					},
+				},
 			},
 		}, nil
 	}
@@ -76,7 +149,12 @@ func TestCompute_Adversarial_ConcurrentStress(t *testing.T) {
 	}
 
 	dsCacheVol, schemaCacheVol := setupTestDataSourceCacheVolumeSummary(t, srv)
+	dsCacheVols, schemaCacheVols := setupTestDataSourceCacheVolumeSummaries(t, srv)
 	dsPersistVol, schemaPersistVol := setupTestDataSourcePersistentVolume(t, srv)
+	dsPersistVols, schemaPersistVols := setupTestDataSourcePersistentVolumes(t, srv)
+	dsSnapList, schemaSnapList := setupTestDataSourcePersistentVolumeSnapshots(t, srv)
+	dsSnapDesc, schemaSnapDesc := setupTestDataSourcePersistentVolumeSnapshot(t, srv)
+	dsConcurrency, schemaConcurrency := setupTestDataSourceComputeConcurrency(t, srv)
 	dsBuilderCfg, schemaBuilderCfg := setupTestDataSourceBuilderConfiguration(t, srv)
 	dsBuilderUsage, schemaBuilderUsage := setupTestDataSourceBuilderUsage(t, srv)
 	dsNetworkCfg, schemaNetworkCfg := setupTestDataSourceNetworkConfiguration(t, srv)
@@ -86,7 +164,7 @@ func TestCompute_Adversarial_ConcurrentStress(t *testing.T) {
 	var successCount atomic.Int64
 
 	for i := 0; i < workers; i++ {
-		wg.Add(5)
+		wg.Add(10)
 
 		// 1. Cache Volume Summary
 		go func(idx int) {
@@ -192,11 +270,101 @@ func TestCompute_Adversarial_ConcurrentStress(t *testing.T) {
 				successCount.Add(1)
 			}
 		}(i)
+
+		// 6. Compute Concurrency
+		go func(idx int) {
+			defer wg.Done()
+			cfg := compute.ComputeConcurrencyDataSourceModel{
+				ID:    types.StringNull(),
+				Pools: nil,
+			}
+			st := tfsdk.State{Schema: schemaConcurrency.Schema}
+			_ = st.Set(ctx, &cfg)
+			req := datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaConcurrency.Schema, Raw: st.Raw}}
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaConcurrency.Schema}}
+			dsConcurrency.Read(ctx, req, resp)
+			if !resp.Diagnostics.HasError() {
+				successCount.Add(1)
+			}
+		}(i)
+
+		// 7. Persistent Volumes
+		go func(idx int) {
+			defer wg.Done()
+			cfg := compute.PersistentVolumesDataSourceModel{
+				ID:      types.StringNull(),
+				Tag:     types.StringValue(fmt.Sprintf("tag-%d", idx)),
+				Site:    types.StringValue("zrh"),
+				Volumes: nil,
+			}
+			st := tfsdk.State{Schema: schemaPersistVols.Schema}
+			_ = st.Set(ctx, &cfg)
+			req := datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaPersistVols.Schema, Raw: st.Raw}}
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaPersistVols.Schema}}
+			dsPersistVols.Read(ctx, req, resp)
+			if !resp.Diagnostics.HasError() {
+				successCount.Add(1)
+			}
+		}(i)
+
+		// 8. Persistent Volume Snapshots
+		go func(idx int) {
+			defer wg.Done()
+			cfg := compute.PersistentVolumeSnapshotsDataSourceModel{
+				ID:        types.StringNull(),
+				Tag:       types.StringValue(fmt.Sprintf("tag-%d", idx)),
+				Site:      types.StringNull(),
+				Snapshots: nil,
+			}
+			st := tfsdk.State{Schema: schemaSnapList.Schema}
+			_ = st.Set(ctx, &cfg)
+			req := datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaSnapList.Schema, Raw: st.Raw}}
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaSnapList.Schema}}
+			dsSnapList.Read(ctx, req, resp)
+			if !resp.Diagnostics.HasError() {
+				successCount.Add(1)
+			}
+		}(i)
+
+		// 9. Persistent Volume Snapshot
+		go func(idx int) {
+			defer wg.Done()
+			cfg := compute.PersistentVolumeSnapshotDataSourceModel{
+				ID:   types.StringValue(fmt.Sprintf("snap-%d", idx)),
+				Tag:  types.StringValue(fmt.Sprintf("tag-%d", idx)),
+				Site: types.StringNull(),
+			}
+			st := tfsdk.State{Schema: schemaSnapDesc.Schema}
+			_ = st.Set(ctx, &cfg)
+			req := datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaSnapDesc.Schema, Raw: st.Raw}}
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaSnapDesc.Schema}}
+			dsSnapDesc.Read(ctx, req, resp)
+			if !resp.Diagnostics.HasError() {
+				successCount.Add(1)
+			}
+		}(i)
+
+		// 10. Cache Volume Summaries
+		go func(idx int) {
+			defer wg.Done()
+			cfg := compute.CacheVolumeSummariesDataSourceModel{
+				ID:        types.StringNull(),
+				Summaries: nil,
+			}
+			st := tfsdk.State{Schema: schemaCacheVols.Schema}
+			_ = st.Set(ctx, &cfg)
+			req := datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaCacheVols.Schema, Raw: st.Raw}}
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaCacheVols.Schema}}
+			dsCacheVols.Read(ctx, req, resp)
+			if !resp.Diagnostics.HasError() {
+				successCount.Add(1)
+			}
+		}(i)
 	}
 
 	wg.Wait()
 
-	expectedSuccesses := int64(workers * 5)
+	expectedSuccesses := int64(workers * 10)
 	if successCount.Load() != expectedSuccesses {
 		t.Errorf("expected %d successes, got %d", expectedSuccesses, successCount.Load())
 	}
@@ -297,5 +465,75 @@ func TestCompute_Adversarial_BuilderUsage_ExtremeDates(t *testing.T) {
 
 	if capturedStart.GetDay() != 1 || capturedEnd.GetDay() != 29 {
 		t.Errorf("unexpected dates: start=%v, end=%v", capturedStart, capturedEnd)
+	}
+}
+
+// TestCompute_Adversarial_ConcurrencyAndPaginatedRetryResilience verifies transient codes.Unavailable
+// retry resilience on UsageService.GetConcurrency and paginated StorageService.ListPersistentVolumes.
+func TestCompute_Adversarial_ConcurrencyAndPaginatedRetryResilience(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+
+	// 1. UsageService.GetConcurrency fails twice with Unavailable, succeeds on 3rd attempt
+	var concurrencyAttempts atomic.Int32
+	srv.Usage.GetConcurrencyFunc = func(ctx context.Context, req *computev1beta.GetConcurrencyRequest) (*computev1beta.GetConcurrencyResponse, error) {
+		count := concurrencyAttempts.Add(1)
+		if count < 3 {
+			return nil, status.Errorf(codes.Unavailable, "transient concurrency glitch %d", count)
+		}
+		return &computev1beta.GetConcurrencyResponse{
+			Concurrency: []*computev1beta.PlatformConcurrency{
+				{Name: "Linux", Platforms: []string{"linux/amd64"}},
+			},
+		}, nil
+	}
+
+	dsConc, schemaConc := setupTestDataSourceComputeConcurrency(t, srv)
+	cfgConc := compute.ComputeConcurrencyDataSourceModel{ID: types.StringNull(), Pools: nil}
+	stConc := tfsdk.State{Schema: schemaConc.Schema}
+	_ = stConc.Set(ctx, &cfgConc)
+	respConc := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaConc.Schema}}
+	dsConc.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaConc.Schema, Raw: stConc.Raw}}, respConc)
+	if respConc.Diagnostics.HasError() {
+		t.Fatalf("unexpected GetConcurrency errors after transient retry: %v", respConc.Diagnostics)
+	}
+	if concurrencyAttempts.Load() != 3 {
+		t.Errorf("expected 3 GetConcurrency attempts, got %d", concurrencyAttempts.Load())
+	}
+
+	// 2. StorageService.ListPersistentVolumes page 1 succeeds, page 2 fails twice with Unavailable, succeeds on 3rd attempt
+	var page2Attempts atomic.Int32
+	srv.Storage.ListPersistentVolumesFunc = func(ctx context.Context, req *computev1beta.ListPersistentVolumesRequest) (*computev1beta.ListPersistentVolumesResponse, error) {
+		if len(req.GetPaginationCursor()) == 0 {
+			return &computev1beta.ListPersistentVolumesResponse{
+				Volumes:          []*computev1beta.PersistentVolume{{Id: "vol-1", Tag: "t"}},
+				PaginationCursor: []byte("p2"),
+			}, nil
+		}
+		attempt := page2Attempts.Add(1)
+		if attempt < 3 {
+			return nil, status.Errorf(codes.Unavailable, "transient page 2 glitch %d", attempt)
+		}
+		return &computev1beta.ListPersistentVolumesResponse{
+			Volumes: []*computev1beta.PersistentVolume{{Id: "vol-2", Tag: "t"}},
+		}, nil
+	}
+
+	dsVols, schemaVols := setupTestDataSourcePersistentVolumes(t, srv)
+	cfgVols := compute.PersistentVolumesDataSourceModel{ID: types.StringNull(), Tag: types.StringNull(), Site: types.StringNull()}
+	stVols := tfsdk.State{Schema: schemaVols.Schema}
+	_ = stVols.Set(ctx, &cfgVols)
+	respVols := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaVols.Schema}}
+	dsVols.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaVols.Schema, Raw: stVols.Raw}}, respVols)
+	if respVols.Diagnostics.HasError() {
+		t.Fatalf("unexpected ListPersistentVolumes errors after page 2 transient retry: %v", respVols.Diagnostics)
+	}
+	if page2Attempts.Load() != 3 {
+		t.Errorf("expected 3 page 2 attempts, got %d", page2Attempts.Load())
+	}
+	var stateVols compute.PersistentVolumesDataSourceModel
+	_ = respVols.State.Get(ctx, &stateVols)
+	if len(stateVols.Volumes) != 2 {
+		t.Fatalf("expected 2 volumes after paginated retry recovery, got %d", len(stateVols.Volumes))
 	}
 }

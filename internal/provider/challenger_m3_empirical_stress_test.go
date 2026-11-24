@@ -254,6 +254,8 @@ func TestChallenger_Stress_ConcurrentEphemeralOpen_RaceDetection(t *testing.T) {
 		val := atomic.AddInt64(&counter, 1)
 		return &bazelv1beta.EnsureBazelCacheResponse{
 			CacheEndpoint: fmt.Sprintf("grpcs://bazel-%d.namespaceapis.com:443", val),
+			ClientCertPem: "mock-client-cert",
+			ClientKeyPem:  "mock-client-key",
 			ExpiresAt:     timestamppb.New(time.Now().Add(1 * time.Hour)),
 		}, nil
 	}
@@ -434,6 +436,8 @@ func TestChallenger_Stress_CacheDeferralSemantics_AllCaches(t *testing.T) {
 		srv.BazelCache.EnsureBazelCacheFunc = func(ctx context.Context, req *bazelv1beta.EnsureBazelCacheRequest) (*bazelv1beta.EnsureBazelCacheResponse, error) {
 			return &bazelv1beta.EnsureBazelCacheResponse{
 				CacheEndpoint: "grpcs://bazel.namespaceapis.com:443",
+				ClientCertPem: "mock-client-cert",
+				ClientKeyPem:  "mock-client-key",
 				ExpiresAt:     timestamppb.New(time.Now().Add(1 * time.Hour)),
 			}, nil
 		}
@@ -1013,6 +1017,8 @@ func TestChallenger_Stress_AuthPrecedence_AdversarialScenarios(t *testing.T) {
 	t.Run("TokenOverridesEnvVars", func(t *testing.T) {
 		t.Setenv("NSC_TOKEN", "env-tok")
 		t.Setenv("NSC_TOKEN_FILE", tokenFile)
+		t.Setenv("NSC_OIDC_TOKEN", "")
+		t.Setenv("NSC_TENANT_ID", "")
 
 		ts, err := client.ResolveTokenSource(ctx, client.AuthConfig{
 			Token: "winner-token",

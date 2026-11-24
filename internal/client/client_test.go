@@ -10,8 +10,12 @@ import (
 	"testing"
 	"time"
 
+	buildkite "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/buildkite"
+	computev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/compute/v1beta"
 	githubv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/github/v1beta"
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
+	bazelv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/bazel/v1beta"
+	networkv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/network/v1beta"
 	registryv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/registry/v1beta"
 
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
@@ -19,6 +23,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -43,6 +48,7 @@ func TestStaticTokenSource(t *testing.T) {
 
 func TestResolveTokenSource_Precedence(t *testing.T) {
 	ctx := context.Background()
+	clearAuthEnv(t)
 
 	// 1. Explicit token in config takes highest priority
 	cfg1 := client.AuthConfig{Token: "token_from_config", TokenFile: "/ignored/path"}
@@ -631,5 +637,125 @@ func TestClient_HelpersAndEndpoints(t *testing.T) {
 	_, err = pool.ComputeConn(context.Background())
 	if err == nil {
 		t.Fatal("expected error for unconfigured compute endpoint")
+	}
+}
+
+func TestClient_NewFactoryMethodsAndUnauthenticatedIAM(t *testing.T) {
+	srv := testutil.NewMockServer()
+	var unauthSeenAuth []string
+	var authSeenAuth []string
+
+	srv.Queue.GetQueueFunc = func(ctx context.Context, req *buildkite.GetQueueRequest) (*buildkite.QueueResponse, error) {
+		return &buildkite.QueueResponse{Queue: &buildkite.BuildkiteQueue{Id: req.GetQueueId()}}, nil
+	}
+	srv.EgressPolicy.GetEgressPolicyFunc = func(ctx context.Context, req *networkv1beta.GetEgressPolicyRequest) (*networkv1beta.GetEgressPolicyResponse, error) {
+		return &networkv1beta.GetEgressPolicyResponse{Policy: &networkv1beta.EgressPolicy{Tag: req.GetTag()}, Revision: 3}, nil
+	}
+	srv.Bazel.EnsureClusterFunc = func(ctx context.Context, req *bazelv1beta.EnsureClusterRequest) (*bazelv1beta.EnsureClusterResponse, error) {
+		return &bazelv1beta.EnsureClusterResponse{SchedulerEndpoint: "rbe.namespace.so:443"}, nil
+	}
+	srv.Usage.GetConcurrencyFunc = func(ctx context.Context, req *computev1beta.GetConcurrencyRequest) (*computev1beta.GetConcurrencyResponse, error) {
+		return &computev1beta.GetConcurrencyResponse{
+			Concurrency: []*computev1beta.PlatformConcurrency{{Name: "Linux"}},
+		}, nil
+	}
+	srv.Token.IssueTenantTokenWithOIDCFunc = func(ctx context.Context, req *iamv1beta.IssueTenantTokenWithOIDCRequest) (*iamv1beta.IssueTenantTokenResponse, error) {
+		md, _ := metadata.FromIncomingContext(ctx)
+		unauthSeenAuth = md.Get("authorization")
+		return &iamv1beta.IssueTenantTokenResponse{BearerToken: "nsct_exchanged_" + req.GetTenantId()}, nil
+	}
+	srv.Token.ListRevokableTokensFunc = func(ctx context.Context, req *iamv1beta.ListRevokableTokensRequest) (*iamv1beta.ListRevokableTokensResponse, error) {
+		md, _ := metadata.FromIncomingContext(ctx)
+		authSeenAuth = md.Get("authorization")
+		return &iamv1beta.ListRevokableTokensResponse{}, nil
+	}
+
+	cl := testutil.NewOIDCTestClient(t, srv, "eyJ.oidc.jwt", "t_demo")
+	ctx := context.Background()
+
+	// 1. QueueClient -> Global
+	qc, err := cl.QueueClient(ctx)
+	if err != nil {
+		t.Fatalf("QueueClient failed: %v", err)
+	}
+	qResp, err := qc.GetQueue(ctx, &buildkite.GetQueueRequest{QueueId: "bkq_1"})
+	if err != nil || qResp.GetQueue().GetId() != "bkq_1" {
+		t.Fatalf("QueueClient.GetQueue failed: resp=%v err=%v", qResp, err)
+	}
+
+	// 2. EgressPolicyClient -> Global
+	ec, err := cl.EgressPolicyClient(ctx)
+	if err != nil {
+		t.Fatalf("EgressPolicyClient failed: %v", err)
+	}
+	eResp, err := ec.GetEgressPolicy(ctx, &networkv1beta.GetEgressPolicyRequest{Tag: "restricted"})
+	if err != nil || eResp.GetRevision() != 3 {
+		t.Fatalf("EgressPolicyClient.GetEgressPolicy failed: resp=%v err=%v", eResp, err)
+	}
+
+	// 3. BazelClient -> Global
+	bc, err := cl.BazelClient(ctx)
+	if err != nil {
+		t.Fatalf("BazelClient failed: %v", err)
+	}
+	bResp, err := bc.EnsureCluster(ctx, &bazelv1beta.EnsureClusterRequest{Key: "default"})
+	if err != nil || bResp.GetSchedulerEndpoint() != "rbe.namespace.so:443" {
+		t.Fatalf("BazelClient.EnsureCluster failed: resp=%v err=%v", bResp, err)
+	}
+
+	// 4. UsageClient -> Compute
+	uc, err := cl.UsageClient(ctx)
+	if err != nil {
+		t.Fatalf("UsageClient failed: %v", err)
+	}
+	uResp, err := uc.GetConcurrency(ctx, &computev1beta.GetConcurrencyRequest{})
+	if err != nil || len(uResp.GetConcurrency()) != 1 || uResp.GetConcurrency()[0].GetName() != "Linux" {
+		t.Fatalf("UsageClient.GetConcurrency failed: resp=%v err=%v", uResp, err)
+	}
+
+	// 5. TokenClient sends Bearer token obtained from OIDC exchange
+	tc, err := cl.TokenClient(ctx)
+	if err != nil {
+		t.Fatalf("TokenClient failed: %v", err)
+	}
+	if _, err := tc.ListRevokableTokens(ctx, &iamv1beta.ListRevokableTokensRequest{}); err != nil {
+		t.Fatalf("TokenClient.ListRevokableTokens failed: %v", err)
+	}
+	if len(authSeenAuth) != 1 || authSeenAuth[0] != "Bearer nsct_exchanged_t_demo" {
+		t.Fatalf("expected OIDC-exchanged Bearer header on TokenClient, got %v", authSeenAuth)
+	}
+
+	// 6. UnauthenticatedTokenClient sends NO Authorization header (even when Client uses a TokenSource)
+	utc, err := cl.UnauthenticatedTokenClient(ctx)
+	if err != nil {
+		t.Fatalf("UnauthenticatedTokenClient failed: %v", err)
+	}
+	oidcResp, err := utc.IssueTenantTokenWithOIDC(ctx, &iamv1beta.IssueTenantTokenWithOIDCRequest{
+		TenantId:  "t_cross",
+		OidcToken: "eyJ.cross.jwt",
+	})
+	if err != nil || oidcResp.GetBearerToken() != "nsct_exchanged_t_cross" {
+		t.Fatalf("UnauthenticatedTokenClient.IssueTenantTokenWithOIDC failed: resp=%v err=%v", oidcResp, err)
+	}
+	if len(unauthSeenAuth) != 0 {
+		t.Fatalf("expected zero Authorization headers on UnauthenticatedTokenClient, got %v", unauthSeenAuth)
+	}
+
+	// 7. Compute endpoint error propagation on UsageClient when ComputeEndpoint is omitted
+	poolNoCompute, err := client.NewEndpointPool(client.EndpointConfig{TokenSource: client.StaticTokenSource{Token: "t"}})
+	if err != nil {
+		t.Fatalf("NewEndpointPool failed: %v", err)
+	}
+	t.Cleanup(func() { _ = poolNoCompute.Close() })
+	if _, err := poolNoCompute.ComputeConn(ctx); err == nil {
+		t.Fatal("expected ComputeConn error without compute endpoint")
+	}
+
+	// 8. Close is idempotent and tears down unauthIAMConn cleanly
+	if err := cl.Close(); err != nil {
+		t.Fatalf("first cl.Close() failed: %v", err)
+	}
+	if err := cl.Close(); err != nil {
+		t.Fatalf("second cl.Close() failed: %v", err)
 	}
 }

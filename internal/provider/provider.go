@@ -34,6 +34,8 @@ type NamespaceProvider struct {
 type NamespaceProviderModel struct {
 	Token           types.String `tfsdk:"token"`
 	TokenFile       types.String `tfsdk:"token_file"`
+	OIDCToken       types.String `tfsdk:"oidc_token"`
+	TenantID        types.String `tfsdk:"tenant_id"`
 	GlobalEndpoint  types.String `tfsdk:"global_endpoint"`
 	IAMEndpoint     types.String `tfsdk:"iam_endpoint"`
 	ComputeEndpoint types.String `tfsdk:"compute_endpoint"`
@@ -65,22 +67,53 @@ func (p *NamespaceProvider) Metadata(ctx context.Context, req provider.MetadataR
 
 func (p *NamespaceProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "The Namespace provider allows managing Namespace Cloud resources, including GitHub Actions runner profiles, IAM tenant groups, container registry policies, and shared container images.",
+		Description: "The Namespace provider allows managing Namespace Cloud resources, including GitHub Actions runner profiles, Buildkite queue settings, IAM tenant groups, container registry policies, shared container images, and write-only Vault secrets, alongside ephemeral credentials/clusters and read-only data sources.",
 		Attributes: map[string]schema.Attribute{
 			"token": schema.StringAttribute{
-				Description: "Namespace Cloud Bearer authentication token. Conflicts with `token_file`. Can also be specified via the `NSC_TOKEN` environment variable.",
+				Description: "Namespace Cloud Bearer authentication token. Conflicts with `token_file`, `oidc_token`, and `tenant_id`. Can also be specified via the `NSC_TOKEN` environment variable.",
 				Optional:    true,
 				Sensitive:   true,
 				Validators: []validator.String{
-					stringvalidator.ConflictsWith(path.MatchRelative().AtParent().AtName("token_file")),
+					stringvalidator.ConflictsWith(
+						path.MatchRelative().AtParent().AtName("token_file"),
+						path.MatchRelative().AtParent().AtName("oidc_token"),
+						path.MatchRelative().AtParent().AtName("tenant_id"),
+					),
 					tfutil.NonEmptyString(),
 				},
 			},
 			"token_file": schema.StringAttribute{
-				Description: "Path to a JSON file containing Namespace Cloud credentials. Conflicts with `token`. Can also be specified via the `NSC_TOKEN_FILE` environment variable.",
+				Description: "Path to a JSON file containing Namespace Cloud credentials. Conflicts with `token`, `oidc_token`, and `tenant_id`. Can also be specified via the `NSC_TOKEN_FILE` environment variable.",
 				Optional:    true,
 				Validators: []validator.String{
-					stringvalidator.ConflictsWith(path.MatchRelative().AtParent().AtName("token")),
+					stringvalidator.ConflictsWith(
+						path.MatchRelative().AtParent().AtName("token"),
+						path.MatchRelative().AtParent().AtName("oidc_token"),
+						path.MatchRelative().AtParent().AtName("tenant_id"),
+					),
+					tfutil.NonEmptyString(),
+				},
+			},
+			"oidc_token": schema.StringAttribute{
+				Description: "External OIDC JWT token to exchange for a Namespace Cloud tenant bearer token via IAM. Must be paired with `tenant_id` (or `NSC_TENANT_ID`). Conflicts with `token` and `token_file`. Can also be specified via the `NSC_OIDC_TOKEN` environment variable.",
+				Optional:    true,
+				Sensitive:   true,
+				Validators: []validator.String{
+					stringvalidator.ConflictsWith(
+						path.MatchRelative().AtParent().AtName("token"),
+						path.MatchRelative().AtParent().AtName("token_file"),
+					),
+					tfutil.NonEmptyString(),
+				},
+			},
+			"tenant_id": schema.StringAttribute{
+				Description: "Namespace Cloud tenant ID used with `oidc_token` (or `NSC_OIDC_TOKEN`) for OIDC token exchange. Conflicts with `token` and `token_file`. Can also be specified via the `NSC_TENANT_ID` environment variable.",
+				Optional:    true,
+				Validators: []validator.String{
+					stringvalidator.ConflictsWith(
+						path.MatchRelative().AtParent().AtName("token"),
+						path.MatchRelative().AtParent().AtName("token_file"),
+					),
 					tfutil.NonEmptyString(),
 				},
 			},
@@ -125,6 +158,8 @@ func (p *NamespaceProvider) Configure(ctx context.Context, req provider.Configur
 	}{
 		{name: "token", value: config.Token},
 		{name: "token_file", value: config.TokenFile},
+		{name: "oidc_token", value: config.OIDCToken},
+		{name: "tenant_id", value: config.TenantID},
 		{name: "global_endpoint", value: config.GlobalEndpoint},
 		{name: "iam_endpoint", value: config.IAMEndpoint},
 		{name: "compute_endpoint", value: config.ComputeEndpoint},
@@ -159,6 +194,8 @@ func (p *NamespaceProvider) Configure(ctx context.Context, req provider.Configur
 	cli, err := client.New(ctx, client.Config{
 		Token:           config.Token.ValueString(),
 		TokenFile:       config.TokenFile.ValueString(),
+		OIDCToken:       config.OIDCToken.ValueString(),
+		TenantID:        config.TenantID.ValueString(),
 		GlobalEndpoint:  config.GlobalEndpoint.ValueString(),
 		IAMEndpoint:     config.IAMEndpoint.ValueString(),
 		ComputeEndpoint: config.ComputeEndpoint.ValueString(),

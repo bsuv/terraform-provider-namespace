@@ -3,6 +3,7 @@ package iam
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
@@ -118,8 +119,12 @@ func (e *idTokenEphemeralResource) Open(ctx context.Context, req ephemeral.OpenR
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "open", "namespace_id_token")
 		return
 	}
+	if tokenResp == nil || strings.TrimSpace(tokenResp.GetIdToken()) == "" {
+		resp.Diagnostics.AddError("API Response Error", "IssueIdToken returned an empty ID token.")
+		return
+	}
 
-	data.IDToken = types.StringValue(tokenResp.IdToken)
+	data.IDToken = types.StringValue(tokenResp.GetIdToken())
 
 	diags = resp.Result.Set(ctx, &data)
 	resp.Diagnostics.Append(diags...)

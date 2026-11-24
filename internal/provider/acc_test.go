@@ -1555,6 +1555,8 @@ func TestAccProvider_AuthenticationPrecedence(t *testing.T) {
 	// Capture parent env values for verification and explicit restoration
 	origToken, hasToken := os.LookupEnv("NSC_TOKEN")
 	origTokenFile, hasTokenFile := os.LookupEnv("NSC_TOKEN_FILE")
+	origOIDCToken, hasOIDCToken := os.LookupEnv("NSC_OIDC_TOKEN")
+	origTenantID, hasTenantID := os.LookupEnv("NSC_TENANT_ID")
 	origPartnerToken, hasPartnerToken := os.LookupEnv("NSC_PARTNER_TOKEN")
 	origTrustedJWT, hasTrustedJWT := os.LookupEnv("NSC_TRUSTED_JWT")
 
@@ -1568,6 +1570,16 @@ func TestAccProvider_AuthenticationPrecedence(t *testing.T) {
 			_ = os.Setenv("NSC_TOKEN_FILE", origTokenFile)
 		} else {
 			_ = os.Unsetenv("NSC_TOKEN_FILE")
+		}
+		if hasOIDCToken {
+			_ = os.Setenv("NSC_OIDC_TOKEN", origOIDCToken)
+		} else {
+			_ = os.Unsetenv("NSC_OIDC_TOKEN")
+		}
+		if hasTenantID {
+			_ = os.Setenv("NSC_TENANT_ID", origTenantID)
+		} else {
+			_ = os.Unsetenv("NSC_TENANT_ID")
 		}
 		if hasPartnerToken {
 			_ = os.Setenv("NSC_PARTNER_TOKEN", origPartnerToken)
@@ -1586,6 +1598,8 @@ func TestAccProvider_AuthenticationPrecedence(t *testing.T) {
 	t.Run("Tier1_ExplicitTokenPrecedence", func(subT *testing.T) {
 		subT.Setenv("NSC_TOKEN", "env-token-tier3")
 		subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+		subT.Setenv("NSC_OIDC_TOKEN", "")
+		subT.Setenv("NSC_TENANT_ID", "")
 		ts1, err := client.ResolveTokenSource(ctx, client.AuthConfig{
 			Token:     "explicit-hcl-token-tier1",
 			TokenFile: tokenFile1,
@@ -1603,6 +1617,8 @@ func TestAccProvider_AuthenticationPrecedence(t *testing.T) {
 	t.Run("Tier2_ExplicitTokenFilePrecedence", func(subT *testing.T) {
 		subT.Setenv("NSC_TOKEN", "env-token-tier3")
 		subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+		subT.Setenv("NSC_OIDC_TOKEN", "")
+		subT.Setenv("NSC_TENANT_ID", "")
 		ts2, err := client.ResolveTokenSource(ctx, client.AuthConfig{
 			TokenFile: tokenFile1,
 		})
@@ -1619,6 +1635,8 @@ func TestAccProvider_AuthenticationPrecedence(t *testing.T) {
 	t.Run("Tier3_EnvTokenPrecedence", func(subT *testing.T) {
 		subT.Setenv("NSC_TOKEN", "env-token-tier3")
 		subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+		subT.Setenv("NSC_OIDC_TOKEN", "")
+		subT.Setenv("NSC_TENANT_ID", "")
 		ts3, err := client.ResolveTokenSource(ctx, client.AuthConfig{})
 		if err != nil {
 			subT.Fatalf("ResolveTokenSource Tier 3 failed: %v", err)
@@ -1633,6 +1651,8 @@ func TestAccProvider_AuthenticationPrecedence(t *testing.T) {
 	t.Run("Tier4_EnvTokenFilePrecedence", func(subT *testing.T) {
 		subT.Setenv("NSC_TOKEN", "")
 		subT.Setenv("NSC_TOKEN_FILE", tokenFile2)
+		subT.Setenv("NSC_OIDC_TOKEN", "")
+		subT.Setenv("NSC_TENANT_ID", "")
 		ts4, err := client.ResolveTokenSource(ctx, client.AuthConfig{})
 		if err != nil {
 			subT.Fatalf("ResolveTokenSource Tier 4 failed: %v", err)
@@ -1647,6 +1667,8 @@ func TestAccProvider_AuthenticationPrecedence(t *testing.T) {
 	t.Run("Tier5_DefaultCredentialsFallback", func(subT *testing.T) {
 		subT.Setenv("NSC_TOKEN", "")
 		subT.Setenv("NSC_TOKEN_FILE", "")
+		subT.Setenv("NSC_OIDC_TOKEN", "")
+		subT.Setenv("NSC_TENANT_ID", "")
 
 		tier5Home := subT.TempDir()
 		subT.Setenv("HOME", tier5Home)

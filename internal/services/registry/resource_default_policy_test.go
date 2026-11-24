@@ -605,3 +605,80 @@ func TestDefaultPolicyResource_Delete_ResetVerification_RejectsZeroAndNegativeDu
 		})
 	}
 }
+
+func TestDefaultPolicyResource_Read_And_ImportState_NotFound(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Registry.GetDefaultPolicyFunc = func(ctx context.Context, req *emptypb.Empty) (*registryv1beta.GetDefaultPolicyResponse, error) {
+		return nil, status.Error(codes.NotFound, "default policy missing")
+	}
+
+	r, schemaResp := setupTestDefaultPolicyResource(t, srv)
+
+	stateModel := registry.DefaultPolicyResourceModel{
+		ID:                    types.StringValue("default"),
+		Revision:              types.Int64Value(1),
+		DefaultExpiration:     types.StringValue("24h"),
+		ExpirationEnforcement: types.StringValue("EXPIRATION_ENFORCEMENT_ENFORCE"),
+	}
+	priorState := tfsdk.State{Schema: schemaResp.Schema}
+	if diags := priorState.Set(ctx, &stateModel); diags.HasError() {
+		t.Fatalf("failed to set prior state: %v", diags)
+	}
+
+	readResp := &resource.ReadResponse{State: priorState}
+	r.Read(ctx, resource.ReadRequest{State: priorState}, readResp)
+	if readResp.Diagnostics.HasError() {
+		t.Fatalf("expected no error diagnostics on Read NotFound, got %v", readResp.Diagnostics)
+	}
+	if !readResp.State.Raw.IsNull() {
+		t.Fatalf("expected Read NotFound to remove resource from state, got %v", readResp.State.Raw)
+	}
+
+	importR := r.(resource.ResourceWithImportState)
+	impResp := &resource.ImportStateResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	importR.ImportState(ctx, resource.ImportStateRequest{ID: "default"}, impResp)
+	if !impResp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on ImportState NotFound, got none")
+	}
+	if !strings.Contains(impResp.Diagnostics.Errors()[0].Summary(), "Not Found") {
+		t.Fatalf("expected summary containing 'Not Found', got %q", impResp.Diagnostics.Errors()[0].Summary())
+	}
+}
+
+type stubNilDefaultPolicyClient struct {
+	registry.ServiceClient
+}
+
+func (s *stubNilDefaultPolicyClient) GetDefaultPolicy(context.Context, *emptypb.Empty) (*registryv1beta.GetDefaultPolicyResponse, error) {
+	return nil, nil
+}
+
+func TestDefaultPolicyResource_NilGetDefaultPolicyResponse(t *testing.T) {
+	ctx := context.Background()
+	r := registry.NewDefaultPolicyResourceWithClient(&stubNilDefaultPolicyClient{})
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+
+	stateModel := registry.DefaultPolicyResourceModel{
+		ID:                    types.StringValue("default"),
+		Revision:              types.Int64Value(1),
+		DefaultExpiration:     types.StringValue("24h"),
+		ExpirationEnforcement: types.StringValue("EXPIRATION_ENFORCEMENT_ENFORCE"),
+	}
+	state := tfsdk.State{Schema: schemaResp.Schema}
+	_ = state.Set(ctx, &stateModel)
+
+	readResp := &resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, readResp)
+	if !readResp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on nil GetDefaultPolicy response in Read, got none")
+	}
+
+	importR := r.(resource.ResourceWithImportState)
+	impResp := &resource.ImportStateResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	importR.ImportState(ctx, resource.ImportStateRequest{ID: "default"}, impResp)
+	if !impResp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on nil GetDefaultPolicy response in ImportState, got none")
+	}
+}

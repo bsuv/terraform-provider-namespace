@@ -10,22 +10,26 @@ import (
 	"github.com/bsuv/terraform-provider-namespace/internal/client"
 
 	builderv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/builder/v1beta/builderv1betagrpc"
+	buildkitegrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/buildkite/buildkitegrpc"
 	computev1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/compute/v1beta/computev1betagrpc"
 	githubv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/github/v1beta/githubv1betagrpc"
 	iamv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/iam/v1beta/iamv1betagrpc"
 	bazelv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/bazel/v1beta/bazelv1betagrpc"
 	gradlev1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/gradle/v1beta/gradlev1betagrpc"
 	httpcachev1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/httpcache/v1beta/httpcachev1betagrpc"
+	networkv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/network/v1beta/networkv1betagrpc"
 	registryv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/registry/v1beta/registryv1betagrpc"
 	vaultv1betagrpc "buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/vault/v1beta/vaultv1betagrpc"
 
 	builderv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/builder/v1beta"
+	buildkite "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/buildkite"
 	computev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/compute/v1beta"
 	githubv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/github/v1beta"
 	iamv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/iam/v1beta"
 	bazelv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/bazel/v1beta"
 	gradlev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/gradle/v1beta"
 	httpcachev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/httpcache/v1beta"
+	networkv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/network/v1beta"
 	registryv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/registry/v1beta"
 	vaultv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/vault/v1beta"
 	imagesv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/private/images"
@@ -53,11 +57,15 @@ func TestAPIContractCompilation(t *testing.T) {
 		_ = (registryv1betagrpc.ContainerRegistryServiceClient)(nil)
 		_ = (vaultv1betagrpc.VaultServiceClient)(nil)
 		_ = (bazelv1betagrpc.BazelCacheServiceClient)(nil)
+		_ = (bazelv1betagrpc.BazelServiceClient)(nil)
 		_ = (gradlev1betagrpc.GradleCacheServiceClient)(nil)
 		_ = (httpcachev1betagrpc.HttpCacheServiceClient)(nil)
 		_ = (computev1betagrpc.StorageServiceClient)(nil)
 		_ = (computev1betagrpc.ComputeServiceClient)(nil)
+		_ = (computev1betagrpc.UsageServiceClient)(nil)
 		_ = (builderv1betagrpc.BuilderServiceClient)(nil)
+		_ = (buildkitegrpc.QueueServiceClient)(nil)
+		_ = (networkv1betagrpc.EgressPolicyServiceClient)(nil)
 	)
 
 	// Verify FullMethodName string constants for all retained RPCs
@@ -72,9 +80,12 @@ func TestAPIContractCompilation(t *testing.T) {
 	_ = iamv1betagrpc.TenantService_ListTenantGroups_FullMethodName
 	_ = iamv1betagrpc.TenantService_DeleteTenantGroup_FullMethodName
 	_ = iamv1betagrpc.TenantService_IssueTenantClientCertificate_FullMethodName
+	_ = iamv1betagrpc.TenantService_ExchangeTenantTokenForClientCert_FullMethodName
 	_ = iamv1betagrpc.TenantMembershipService_ListTenantMembers_FullMethodName
 	_ = iamv1betagrpc.TokenService_IssueTenantToken_FullMethodName
 	_ = iamv1betagrpc.TokenService_IssueIdToken_FullMethodName
+	_ = iamv1betagrpc.TokenService_IssueTenantTokenWithOIDC_FullMethodName
+	_ = iamv1betagrpc.TokenService_ListRevokableTokens_FullMethodName
 
 	_ = registryv1betagrpc.ContainerRegistryService_ShareImage_FullMethodName
 	_ = registryv1betagrpc.ContainerRegistryService_UnshareImage_FullMethodName
@@ -85,18 +96,38 @@ func TestAPIContractCompilation(t *testing.T) {
 	_ = registryv1betagrpc.ContainerRegistryService_UpdateRepositoryPolicy_FullMethodName
 	_ = registryv1betagrpc.ContainerRegistryService_GetImage_FullMethodName
 	_ = registryv1betagrpc.ContainerRegistryService_ListImages_FullMethodName
+	_ = registryv1betagrpc.ContainerRegistryService_ListRepositories_FullMethodName
+	_ = registryv1betagrpc.ContainerRegistryService_ListTags_FullMethodName
 
 	_ = vaultv1betagrpc.VaultService_ListObjects_FullMethodName
+	_ = vaultv1betagrpc.VaultService_CreateObject_FullMethodName
+	_ = vaultv1betagrpc.VaultService_UpdateObject_FullMethodName
+	_ = vaultv1betagrpc.VaultService_DescribeObject_FullMethodName
+	_ = vaultv1betagrpc.VaultService_DeleteObject_FullMethodName
 
 	_ = bazelv1betagrpc.BazelCacheService_EnsureBazelCache_FullMethodName
+	_ = bazelv1betagrpc.BazelService_EnsureCluster_FullMethodName
+	_ = bazelv1betagrpc.BazelService_EnsureStorageCluster_FullMethodName
 	_ = gradlev1betagrpc.GradleCacheService_EnsureGradleCache_FullMethodName
 	_ = httpcachev1betagrpc.HttpCacheService_EnsureHttpCache_FullMethodName
 
 	_ = computev1betagrpc.StorageService_GetVolumeTagSummary_FullMethodName
 	_ = computev1betagrpc.StorageService_DescribePersistentVolume_FullMethodName
+	_ = computev1betagrpc.StorageService_ListPersistentVolumes_FullMethodName
+	_ = computev1betagrpc.StorageService_ListPersistentVolumeSnapshots_FullMethodName
+	_ = computev1betagrpc.StorageService_DescribePersistentVolumeSnapshot_FullMethodName
+	_ = computev1betagrpc.StorageService_ListVolumeTagSummaries_FullMethodName
+	_ = computev1betagrpc.UsageService_GetConcurrency_FullMethodName
 	_ = computev1betagrpc.ComputeService_GetNetworkConfiguration_FullMethodName
 	_ = builderv1betagrpc.BuilderService_GetBuilderConfiguration_FullMethodName
 	_ = builderv1betagrpc.BuilderService_GetBuilderUsage_FullMethodName
+
+	_ = buildkitegrpc.QueueService_GetQueue_FullMethodName
+	_ = buildkitegrpc.QueueService_ListQueues_FullMethodName
+	_ = buildkitegrpc.QueueService_UpdateQueue_FullMethodName
+
+	_ = networkv1betagrpc.EgressPolicyService_GetEgressPolicy_FullMethodName
+	_ = networkv1betagrpc.EgressPolicyService_ListEgressPolicies_FullMethodName
 
 	// 2. Assert GitHub Runner Profile Structs & Enums
 	runnerSpec := &githubv1beta.RunnerProfileSpec{
@@ -334,6 +365,58 @@ func TestAPIContractCompilation(t *testing.T) {
 		ClientCertificatePem: "CERT PEM",
 		PrivateKeyPem:        "KEY PEM",
 	}
+	_ = &iamv1beta.ExchangeTenantTokenForClientCertRequest{
+		PublicKeyPem: "PUBLIC KEY",
+		Permissions: []*iamv1beta.Permission{
+			{
+				ResourceType: "vault/object",
+				ResourceId:   "sec_123",
+				Actions:      []string{"read"},
+			},
+		},
+	}
+	_ = &iamv1beta.ExchangeTenantTokenForClientCertResponse{
+		ClientCertificatePem: "CERT PEM",
+	}
+	_ = &iamv1beta.IssueTenantTokenWithOIDCRequest{
+		TenantId:  "tenant_abc",
+		OidcToken: "oidc-jwt",
+		Duration:  durationpb.New(time.Hour),
+	}
+	_ = &iamv1beta.ListRevokableTokensRequest{
+		PaginationCursor: []byte("cursor"),
+		MaxEntries:       50,
+		IncludeRevoked:   true,
+	}
+	_ = &iamv1beta.ListRevokableTokensResponse{
+		Tokens: []*iamv1beta.RevokableToken{
+			{
+				TokenId:          "tok_123",
+				TenantId:         "tenant_abc",
+				Name:             "ci-token",
+				Description:      "CI token",
+				CreatedAt:        timestamppb.Now(),
+				ExpiresAt:        timestamppb.Now(),
+				RevokedAt:        timestamppb.Now(),
+				RevokedByActorId: "actor_2",
+				CreatorActorId:   "actor_1",
+				Scope:            iamv1beta.RevokableToken_TENANT_SCOPE,
+				Permissions: []*iamv1beta.Permission{
+					{
+						ResourceType: "vault/object",
+						Actions:      []string{"read"},
+					},
+				},
+				State: iamv1beta.RevokableToken_ACTIVE,
+			},
+		},
+		PaginationCursor: []byte("next"),
+	}
+	_ = iamv1beta.RevokableToken_SCOPE_UNKNOWN
+	_ = iamv1beta.RevokableToken_TENANT_MEMBERSHIP_SCOPE
+	_ = iamv1beta.RevokableToken_STATE_UNKNOWN
+	_ = iamv1beta.RevokableToken_REVOKED
+	_ = iamv1beta.RevokableToken_EXPIRED
 
 	// 5. Assert Container Registry Structs & Enums
 	_ = &registryv1beta.ShareImageRequest{
@@ -395,6 +478,37 @@ func TestAPIContractCompilation(t *testing.T) {
 		Images:           []*registryv1beta.Image{},
 		PaginationCursor: []byte("cursor_next"),
 	}
+	_ = &registryv1beta.ListRepositoriesRequest{
+		PaginationCursor: []byte("cursor"),
+		MaxEntries:       50,
+	}
+	_ = &registryv1beta.ListRepositoriesResponse{
+		Repositories: []*registryv1beta.Repository{
+			{
+				Name:     "my-app",
+				LastPush: timestamppb.Now(),
+			},
+		},
+		PaginationCursor: []byte("next"),
+	}
+	_ = &registryv1beta.ListTagsRequest{
+		PaginationCursor: []byte("cursor"),
+		MaxEntries:       50,
+		Repository:       "my-app",
+	}
+	_ = &registryv1beta.ListTagsResponse{
+		Tags: []*registryv1beta.Tag{
+			{
+				Tag: "v1.0.0",
+				Image: &registryv1beta.Image{
+					Repository: "my-app",
+					Digest:     "sha256:abcdef",
+				},
+				CreatedAt: timestamppb.Now(),
+			},
+		},
+		PaginationCursor: []byte("next"),
+	}
 
 	_ = registryv1beta.Visibility_UNKNOWN_VISIBILITY
 	_ = registryv1beta.Visibility_PARTNER
@@ -441,14 +555,49 @@ func TestAPIContractCompilation(t *testing.T) {
 		},
 	}
 
-	_ = &vaultv1beta.ListObjectsRequest{}
-	_ = &vaultv1beta.ListObjectsResponse{
-		Objects: []*vaultv1beta.VaultObjectMetadata{
+	vaultMeta := &vaultv1beta.VaultObjectMetadata{
+		ObjectId:    "secret_123",
+		Description: "Database password",
+		Version:     "v1",
+		CreatedAt:   timestamppb.Now(),
+		DeletedAt:   nil,
+		Labels:      []*stdlib.Label{{Name: "env", Value: "prod"}},
+	}
+	_ = &vaultv1beta.ListObjectsRequest{
+		LabelFilter: []*stdlib.LabelFilterEntry{
 			{
-				ObjectId:  "secret_123",
-				CreatedAt: timestamppb.Now(),
+				Name:  "env",
+				Value: "prod",
+				Op:    stdlib.LabelFilterEntry_EQUAL,
 			},
 		},
+	}
+	_ = stdlib.LabelFilterEntry_UNKNOWN
+	_ = stdlib.LabelFilterEntry_NOT_EQUAL
+	_ = stdlib.LabelFilterEntry_EXIST
+	_ = &vaultv1beta.ListObjectsResponse{
+		Objects: []*vaultv1beta.VaultObjectMetadata{vaultMeta},
+	}
+	_ = &vaultv1beta.CreateObjectRequest{
+		Description: "Database password",
+		Value:       "super-secret",
+		Revealable:  true,
+		Labels:      []*stdlib.Label{{Name: "env", Value: "prod"}},
+	}
+	_ = &vaultv1beta.UpdateObjectRequest{
+		ObjectId:         "secret_123",
+		NewValue:         "updated-secret",
+		IfVersionMatches: "v1",
+	}
+	_ = &vaultv1beta.DescribeObjectRequest{ObjectId: "secret_123"}
+	_ = &vaultv1beta.DescribeObjectResponse{
+		Metadata: vaultMeta,
+		Value:    "super-secret",
+		Previous: []*vaultv1beta.VaultObjectMetadata{vaultMeta},
+	}
+	_ = &vaultv1beta.DeleteObjectRequest{
+		ObjectId:         "secret_123",
+		IfVersionMatches: "v1",
 	}
 
 	_ = &bazelv1beta.EnsureBazelCacheRequest{Key: "ci"}
@@ -465,6 +614,39 @@ func TestAPIContractCompilation(t *testing.T) {
 		RemoteAssetEndpoint:     "asset.namespace.so:443",
 		UseWorkloadMtls:         true,
 	}
+	_ = &bazelv1beta.EnsureClusterRequest{
+		Key:                  "default",
+		AuthMode:             bazelv1beta.BazelExecutionAuthMode_BAZEL_EXECUTION_AUTH_MODE_MTLS,
+		EnableRemoteAssetApi: true,
+	}
+	_ = &bazelv1beta.EnsureClusterResponse{
+		SchedulerEndpoint:                     "rbe.namespace.so:443",
+		StorageEndpoint:                       "cas.namespace.so:443",
+		RecommendedBazelJobs:                  64,
+		RecommendedBazelRemoteTimeoutSeconds:  60,
+		RecommendedBazelRemoteLocalFallback:   true,
+		RecommendedBazelRemoteDownloadOutputs: "toplevel",
+		BuildEventEndpoint:                    "bes.namespace.so:443",
+		CredentialHelperDomains:               []string{"namespace.so"},
+		RemoteAssetEndpoint:                   "asset.namespace.so:443",
+		BuildEventResultsUrl:                  "https://cloud.namespace.so/bes",
+	}
+	_ = &bazelv1beta.EnsureStorageClusterRequest{
+		Key:                  "default",
+		AuthMode:             bazelv1beta.BazelExecutionAuthMode_BAZEL_EXECUTION_AUTH_MODE_STATIC,
+		EnableRemoteAssetApi: true,
+		AccessMode:           bazelv1beta.BazelStorageAccessMode_BAZEL_STORAGE_ACCESS_MODE_READ_WRITE,
+	}
+	_ = &bazelv1beta.EnsureStorageClusterResponse{
+		StorageEndpoint:                          "cas.namespace.so:443",
+		RemoteAssetEndpoint:                      "asset.namespace.so:443",
+		RecommendedBazelRemoteUploadLocalResults: true,
+		BuildEventEndpoint:                       "bes.namespace.so:443",
+		BuildEventResultsUrl:                     "https://cloud.namespace.so/bes",
+	}
+	_ = bazelv1beta.BazelExecutionAuthMode_BAZEL_EXECUTION_AUTH_MODE_UNSPECIFIED
+	_ = bazelv1beta.BazelStorageAccessMode_BAZEL_STORAGE_ACCESS_MODE_UNSPECIFIED
+	_ = bazelv1beta.BazelStorageAccessMode_BAZEL_STORAGE_ACCESS_MODE_READ_ONLY
 	_ = &gradlev1beta.EnsureGradleCacheRequest{Name: "cache1"}
 	_ = &gradlev1beta.EnsureGradleCacheResponse{
 		CacheEndpointUrl: "https://gradle.namespace.so:443",
@@ -540,12 +722,216 @@ func TestAPIContractCompilation(t *testing.T) {
 			},
 		},
 	}
+	_ = &computev1beta.ListVolumeTagSummariesRequest{}
+	_ = &computev1beta.ListVolumeTagSummariesResponse{
+		Summaries: []*computev1beta.TagSummary{
+			{
+				Tag:       "my-tag",
+				SizeMb:    10240,
+				CreatedAt: timestamppb.Now(),
+			},
+		},
+	}
+	_ = &computev1beta.ListPersistentVolumesRequest{
+		Tag:              "my-tag",
+		PaginationCursor: []byte("cursor"),
+		MaxEntries:       50,
+		Site: &stdlib.StringMatcher{
+			Values: []string{"eu"},
+			Op:     stdlib.StringMatcher_IS_ANY_OF,
+		},
+	}
+	_ = stdlib.StringMatcher_OPERATOR_UNKNOWN
+	_ = stdlib.StringMatcher_IS_NOT
+	_ = &computev1beta.ListPersistentVolumesResponse{
+		Volumes: []*computev1beta.PersistentVolume{
+			{
+				Id:        "vol_123",
+				Tag:       "my-tag",
+				Site:      "eu",
+				SizeMb:    20480,
+				CreatedAt: timestamppb.Now(),
+			},
+		},
+		PaginationCursor: []byte("next"),
+	}
+	snap := &computev1beta.PersistentVolumeSnapshot{
+		Id:                 "snap_1",
+		CreatedAt:          timestamppb.Now(),
+		UsedBytes:          1024,
+		SnapshotFrom:       "snap_0",
+		CompletedSnapshot:  "snap_1",
+		NetNewUsedBytes:    512,
+		AttachedInstanceId: "inst_1",
+		ReleasedAt:         timestamppb.Now(),
+		ReleasedReason:     "detached",
+		AbandonedAt:        nil,
+		MetadataVersion:    "v2",
+	}
+	_ = &computev1beta.ListPersistentVolumeSnapshotsRequest{
+		Id:   "vol_123",
+		Tag:  "my-tag",
+		Site: "eu",
+	}
+	_ = &computev1beta.ListPersistentVolumeSnapshotsResponse{
+		Snapshots: []*computev1beta.PersistentVolumeSnapshot{snap},
+	}
+	_ = &computev1beta.DescribePersistentVolumeSnapshotRequest{
+		Id:   "snap_1",
+		Tag:  "my-tag",
+		Site: "eu",
+	}
+	_ = &computev1beta.DescribePersistentVolumeSnapshotResponse{
+		Snapshot: snap,
+		Usage: &computev1beta.PersistentVolumeSnapshotUsage{
+			SnapshotBlobId:      "blob_1",
+			PageCount:           10,
+			PageBytes:           40960,
+			AllocatedBlockCount: 8,
+			BlockSizeBytes:      4096,
+			AllocatedBytes:      32768,
+		},
+	}
+	_ = &computev1beta.GetConcurrencyRequest{}
+	_ = &computev1beta.GetConcurrencyResponse{
+		Concurrency: []*computev1beta.PlatformConcurrency{
+			{
+				Name:      "Linux",
+				Platforms: []string{"linux/amd64"},
+				Limits: &computev1beta.UsagePolicy_ConcurrencyLimits{
+					MaxCpu:           8,
+					MaxMemoryMb:      16384,
+					MaxInstanceCount: 10,
+				},
+				ActiveConcurrency: &computev1beta.PlatformConcurrency_ActiveConcurrency{
+					InstanceCount: 2,
+					Cpu:           4,
+					MemoryMb:      8192,
+				},
+			},
+		},
+	}
+
+	// 6b. Assert Buildkite Queue & Network Egress Structs & Enums
+	queueSettings := &buildkite.QueueSettings{
+		Permissions: &buildkite.Permissions{
+			PermissionsType: buildkite.PermissionsType_CUSTOM,
+			WorkloadPermissions: []*iamv1beta.Permission{
+				{
+					ResourceType: "vault/object",
+					ResourceId:   "sec_1",
+					Actions:      []string{"read"},
+				},
+			},
+		},
+		EgressPolicyTag: "restricted",
+		OpenTelemetrySettings: &buildkite.OpenTelemetrySettings{
+			OtlpEndpoint: "https://otel.example.com:4317",
+			Headers: []*stdlib.HttpHeader{
+				{
+					Name:      "Authorization",
+					Value:     "",
+					ValueFrom: &stdlib.ResolvableValue{Static: "", FromSecretId: "sec_1"},
+				},
+			},
+			OtlpProtocol:       buildkite.OpenTelemetrySettings_OTLP_PROTOCOL_GRPC,
+			ResourceAttributes: map[string]string{"env": "ci"},
+		},
+		CacheVolumeSettings: &buildkite.CacheVolumeSettings{
+			Commit: buildkite.CacheVolumeSettings_CACHE_VOLUME_COMMIT_DEFAULT,
+		},
+	}
+	queue := &buildkite.BuildkiteQueue{
+		Id:        "bkq_123",
+		QueueName: "default",
+		Cluster:   "prod",
+		Organization: &buildkite.Organization{
+			OrgSlug: "acme",
+			OrgUuid: "uuid-1",
+		},
+		Settings: queueSettings,
+	}
+	_ = &buildkite.ListQueuesRequest{}
+	_ = &buildkite.ListQueuesResponse{Queues: []*buildkite.BuildkiteQueue{queue}}
+	_ = &buildkite.GetQueueRequest{QueueId: "bkq_123"}
+	_ = &buildkite.UpdateQueueRequest{QueueId: "bkq_123", Settings: queueSettings}
+	_ = &buildkite.QueueResponse{Queue: queue}
+	_ = buildkite.PermissionsType_PERMISSIONS_TYPE_UNKNOWN
+	_ = buildkite.PermissionsType_DEFAULT
+	_ = buildkite.OpenTelemetrySettings_OTLP_PROTOCOL_UNSPECIFIED
+	_ = buildkite.OpenTelemetrySettings_OTLP_PROTOCOL_HTTP_PROTOBUF
+	_ = buildkite.CacheVolumeSettings_CACHE_VOLUME_COMMIT_UNSPECIFIED
+	_ = buildkite.CacheVolumeSettings_CACHE_VOLUME_COMMIT_NEVER
+
+	egressPolicy := &networkv1beta.EgressPolicy{
+		Tag:         "restricted",
+		Description: "Allow GitHub only",
+		Spec: &networkv1beta.EgressPolicySpec{
+			Mode:                 networkv1beta.EgressPolicySpec_BLOCK,
+			DeepPacketInspection: true,
+			AdditionalRulesets:   []string{"github"},
+			Rules: []*networkv1beta.EgressPolicySpec_Rule{
+				{
+					Op:      networkv1beta.EgressPolicySpec_Rule_ALLOW,
+					Matcher: &networkv1beta.EgressPolicySpec_Matcher{MatchDomains: []string{"github.com"}},
+					Allow:   &networkv1beta.EgressPolicySpec_AllowOpts{},
+				},
+				{
+					Op:      networkv1beta.EgressPolicySpec_Rule_PROXY,
+					Matcher: &networkv1beta.EgressPolicySpec_Matcher{MatchDomains: []string{"api.example.com"}},
+					Proxy:   &networkv1beta.EgressPolicySpec_ProxyOpts{ViaDomain: "proxy.example.com"},
+				},
+				{
+					Op:      networkv1beta.EgressPolicySpec_Rule_INJECT,
+					Matcher: &networkv1beta.EgressPolicySpec_Matcher{MatchDomains: []string{"api.example.com"}},
+					Inject: &networkv1beta.EgressPolicySpec_InjectOpts{
+						HeaderName:   "Authorization",
+						FromSecretId: "sec_1",
+						Value:        "",
+						FromEndpoint: &networkv1beta.EgressPolicySpec_InjectOpts_FromEndpoint{
+							Url: "https://token.example.com",
+							Headers: []*stdlib.HttpHeader{
+								{
+									Name:      "X-Custom",
+									ValueFrom: &stdlib.ResolvableValue{FromSecretId: "sec_2"},
+								},
+							},
+						},
+						ResolutionPolicy: networkv1beta.EgressPolicySpec_InjectOpts_RESOLUTION_POLICY_WHEN_STALE,
+					},
+				},
+			},
+		},
+	}
+	_ = &networkv1beta.GetEgressPolicyRequest{Tag: "restricted"}
+	_ = &networkv1beta.GetEgressPolicyResponse{Policy: egressPolicy, Revision: 1}
+	_ = &networkv1beta.ListEgressPoliciesRequest{}
+	_ = &networkv1beta.ListEgressPoliciesResponse{
+		Policies: []*networkv1beta.ListEgressPoliciesResponse_EgressPolicyEntry{
+			{Policy: egressPolicy, Revision: 1},
+		},
+	}
+	_ = networkv1beta.EgressPolicySpec_MODE_UNKNOWN
+	_ = networkv1beta.EgressPolicySpec_DISABLED
+	_ = networkv1beta.EgressPolicySpec_ALLOW_ALL
+	_ = networkv1beta.EgressPolicySpec_ADVISORY
+	_ = networkv1beta.EgressPolicySpec_Rule_RULE_OP_UNKNOWN
+	_ = networkv1beta.EgressPolicySpec_InjectOpts_RESOLUTION_POLICY_UNKNOWN
+	_ = networkv1beta.EgressPolicySpec_InjectOpts_RESOLUTION_POLICY_ONCE
 
 	// 7. Assert inlined Client Auth & Transport Security API
 	_ = client.DefaultGlobalEndpoint
 	_ = client.DefaultIAMEndpoint
 
 	var _ client.TokenSource = nil
+	var _ client.TokenSource = (*client.OIDCTokenSource)(nil)
+	_ = client.AuthConfig{OIDCToken: "", TenantID: ""}
+	_ = client.Config{OIDCToken: "", TenantID: ""}
+	_ = (*client.Client).UnauthenticatedTokenClient
+	_ = (*client.Client).QueueClient
+	_ = (*client.Client).EgressPolicyClient
+	_ = (*client.Client).BazelClient
+	_ = (*client.Client).UsageClient
 	_, _ = client.ExtractClaims("")
 	_ = client.ErrNotLoggedIn
 
@@ -565,14 +951,17 @@ func TestCompileCheckedConstants(t *testing.T) {
 		apicontract.RPCProfileServiceDeleteProfile: githubv1betagrpc.ProfileService_DeleteProfile_FullMethodName,
 		apicontract.RPCImageServiceListBaseImages:  githubv1betagrpc.ImageService_ListBaseImages_FullMethodName,
 
-		apicontract.RPCTenantServiceEnsureTenantGroup:            iamv1betagrpc.TenantService_EnsureTenantGroup_FullMethodName,
-		apicontract.RPCTenantServiceDescribeTenantGroup:          iamv1betagrpc.TenantService_DescribeTenantGroup_FullMethodName,
-		apicontract.RPCTenantServiceListTenantGroups:             iamv1betagrpc.TenantService_ListTenantGroups_FullMethodName,
-		apicontract.RPCTenantServiceDeleteTenantGroup:            iamv1betagrpc.TenantService_DeleteTenantGroup_FullMethodName,
-		apicontract.RPCTenantServiceIssueTenantClientCertificate: iamv1betagrpc.TenantService_IssueTenantClientCertificate_FullMethodName,
-		apicontract.RPCTenantMembershipServiceListTenantMembers:  iamv1betagrpc.TenantMembershipService_ListTenantMembers_FullMethodName,
-		apicontract.RPCTokenServiceIssueTenantToken:              iamv1betagrpc.TokenService_IssueTenantToken_FullMethodName,
-		apicontract.RPCTokenServiceIssueIdToken:                  iamv1betagrpc.TokenService_IssueIdToken_FullMethodName,
+		apicontract.RPCTenantServiceEnsureTenantGroup:                iamv1betagrpc.TenantService_EnsureTenantGroup_FullMethodName,
+		apicontract.RPCTenantServiceDescribeTenantGroup:              iamv1betagrpc.TenantService_DescribeTenantGroup_FullMethodName,
+		apicontract.RPCTenantServiceListTenantGroups:                 iamv1betagrpc.TenantService_ListTenantGroups_FullMethodName,
+		apicontract.RPCTenantServiceDeleteTenantGroup:                iamv1betagrpc.TenantService_DeleteTenantGroup_FullMethodName,
+		apicontract.RPCTenantServiceIssueTenantClientCertificate:     iamv1betagrpc.TenantService_IssueTenantClientCertificate_FullMethodName,
+		apicontract.RPCTenantServiceExchangeTenantTokenForClientCert: iamv1betagrpc.TenantService_ExchangeTenantTokenForClientCert_FullMethodName,
+		apicontract.RPCTenantMembershipServiceListTenantMembers:      iamv1betagrpc.TenantMembershipService_ListTenantMembers_FullMethodName,
+		apicontract.RPCTokenServiceIssueTenantToken:                  iamv1betagrpc.TokenService_IssueTenantToken_FullMethodName,
+		apicontract.RPCTokenServiceIssueIdToken:                      iamv1betagrpc.TokenService_IssueIdToken_FullMethodName,
+		apicontract.RPCTokenServiceIssueTenantTokenWithOIDC:          iamv1betagrpc.TokenService_IssueTenantTokenWithOIDC_FullMethodName,
+		apicontract.RPCTokenServiceListRevokableTokens:               iamv1betagrpc.TokenService_ListRevokableTokens_FullMethodName,
 
 		apicontract.RPCContainerRegistryServiceShareImage:             registryv1betagrpc.ContainerRegistryService_ShareImage_FullMethodName,
 		apicontract.RPCContainerRegistryServiceUnshareImage:           registryv1betagrpc.ContainerRegistryService_UnshareImage_FullMethodName,
@@ -583,18 +972,38 @@ func TestCompileCheckedConstants(t *testing.T) {
 		apicontract.RPCContainerRegistryServiceUpdateRepositoryPolicy: registryv1betagrpc.ContainerRegistryService_UpdateRepositoryPolicy_FullMethodName,
 		apicontract.RPCContainerRegistryServiceGetImage:               registryv1betagrpc.ContainerRegistryService_GetImage_FullMethodName,
 		apicontract.RPCContainerRegistryServiceListImages:             registryv1betagrpc.ContainerRegistryService_ListImages_FullMethodName,
+		apicontract.RPCContainerRegistryServiceListRepositories:       registryv1betagrpc.ContainerRegistryService_ListRepositories_FullMethodName,
+		apicontract.RPCContainerRegistryServiceListTags:               registryv1betagrpc.ContainerRegistryService_ListTags_FullMethodName,
 
-		apicontract.RPCVaultServiceListObjects: vaultv1betagrpc.VaultService_ListObjects_FullMethodName,
+		apicontract.RPCVaultServiceListObjects:    vaultv1betagrpc.VaultService_ListObjects_FullMethodName,
+		apicontract.RPCVaultServiceCreateObject:   vaultv1betagrpc.VaultService_CreateObject_FullMethodName,
+		apicontract.RPCVaultServiceUpdateObject:   vaultv1betagrpc.VaultService_UpdateObject_FullMethodName,
+		apicontract.RPCVaultServiceDescribeObject: vaultv1betagrpc.VaultService_DescribeObject_FullMethodName,
+		apicontract.RPCVaultServiceDeleteObject:   vaultv1betagrpc.VaultService_DeleteObject_FullMethodName,
 
 		apicontract.RPCBazelCacheServiceEnsureBazelCache:   bazelv1betagrpc.BazelCacheService_EnsureBazelCache_FullMethodName,
+		apicontract.RPCBazelServiceEnsureCluster:           bazelv1betagrpc.BazelService_EnsureCluster_FullMethodName,
+		apicontract.RPCBazelServiceEnsureStorageCluster:    bazelv1betagrpc.BazelService_EnsureStorageCluster_FullMethodName,
 		apicontract.RPCGradleCacheServiceEnsureGradleCache: gradlev1betagrpc.GradleCacheService_EnsureGradleCache_FullMethodName,
 		apicontract.RPCHttpCacheServiceEnsureHttpCache:     httpcachev1betagrpc.HttpCacheService_EnsureHttpCache_FullMethodName,
 
-		apicontract.RPCStorageServiceGetVolumeTagSummary:      computev1betagrpc.StorageService_GetVolumeTagSummary_FullMethodName,
-		apicontract.RPCStorageServiceDescribePersistentVolume: computev1betagrpc.StorageService_DescribePersistentVolume_FullMethodName,
-		apicontract.RPCComputeServiceGetNetworkConfiguration:  computev1betagrpc.ComputeService_GetNetworkConfiguration_FullMethodName,
-		apicontract.RPCBuilderServiceGetBuilderConfiguration:  builderv1betagrpc.BuilderService_GetBuilderConfiguration_FullMethodName,
-		apicontract.RPCBuilderServiceGetBuilderUsage:          builderv1betagrpc.BuilderService_GetBuilderUsage_FullMethodName,
+		apicontract.RPCStorageServiceGetVolumeTagSummary:              computev1betagrpc.StorageService_GetVolumeTagSummary_FullMethodName,
+		apicontract.RPCStorageServiceDescribePersistentVolume:         computev1betagrpc.StorageService_DescribePersistentVolume_FullMethodName,
+		apicontract.RPCStorageServiceListPersistentVolumes:            computev1betagrpc.StorageService_ListPersistentVolumes_FullMethodName,
+		apicontract.RPCStorageServiceListPersistentVolumeSnapshots:    computev1betagrpc.StorageService_ListPersistentVolumeSnapshots_FullMethodName,
+		apicontract.RPCStorageServiceDescribePersistentVolumeSnapshot: computev1betagrpc.StorageService_DescribePersistentVolumeSnapshot_FullMethodName,
+		apicontract.RPCStorageServiceListVolumeTagSummaries:           computev1betagrpc.StorageService_ListVolumeTagSummaries_FullMethodName,
+		apicontract.RPCUsageServiceGetConcurrency:                     computev1betagrpc.UsageService_GetConcurrency_FullMethodName,
+		apicontract.RPCComputeServiceGetNetworkConfiguration:          computev1betagrpc.ComputeService_GetNetworkConfiguration_FullMethodName,
+		apicontract.RPCBuilderServiceGetBuilderConfiguration:          builderv1betagrpc.BuilderService_GetBuilderConfiguration_FullMethodName,
+		apicontract.RPCBuilderServiceGetBuilderUsage:                  builderv1betagrpc.BuilderService_GetBuilderUsage_FullMethodName,
+
+		apicontract.RPCQueueServiceGetQueue:    buildkitegrpc.QueueService_GetQueue_FullMethodName,
+		apicontract.RPCQueueServiceListQueues:  buildkitegrpc.QueueService_ListQueues_FullMethodName,
+		apicontract.RPCQueueServiceUpdateQueue: buildkitegrpc.QueueService_UpdateQueue_FullMethodName,
+
+		apicontract.RPCEgressPolicyServiceGetEgressPolicy:    networkv1betagrpc.EgressPolicyService_GetEgressPolicy_FullMethodName,
+		apicontract.RPCEgressPolicyServiceListEgressPolicies: networkv1betagrpc.EgressPolicyService_ListEgressPolicies_FullMethodName,
 	}
 
 	for rpcName, fullMethod := range methodMappings {

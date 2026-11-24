@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	bazelv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/integrations/bazel/v1beta"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -216,20 +217,35 @@ func (e *bazelCacheEphemeralResource) Open(ctx context.Context, req ephemeral.Op
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "open", "namespace_bazel_cache")
 		return
 	}
+	if cacheResp == nil || strings.TrimSpace(cacheResp.GetCacheEndpoint()) == "" {
+		resp.Diagnostics.AddError(
+			"API Response Error",
+			"EnsureBazelCache returned an empty response or missing cache endpoint.",
+		)
+		return
+	}
+	if !cacheResp.GetUseWorkloadMtls() &&
+		(strings.TrimSpace(cacheResp.GetClientCertPem()) == "" || strings.TrimSpace(cacheResp.GetClientKeyPem()) == "") {
+		resp.Diagnostics.AddError(
+			"API Response Error",
+			"EnsureBazelCache returned empty mTLS client credentials.",
+		)
+		return
+	}
 
-	data.CacheEndpoint = types.StringValue(cacheResp.CacheEndpoint)
-	data.HttpsMtlsCacheEndpoint = types.StringValue(cacheResp.HttpsMtlsCacheEndpoint)
-	data.HttpsCacheEndpoint = types.StringValue(cacheResp.HttpsCacheEndpoint)
-	data.ServerCAPEM = types.StringValue(cacheResp.ServerCaPem)
-	data.ClientCertPEM = types.StringValue(cacheResp.ClientCertPem)
-	data.ClientKeyPEM = types.StringValue(cacheResp.ClientKeyPem)
-	data.ExpiresAt = tfutil.TimestampToTFString(cacheResp.ExpiresAt)
-	data.BuildEventEndpoint = types.StringValue(cacheResp.BuildEventEndpoint)
-	data.RemoteAssetEndpoint = types.StringValue(cacheResp.RemoteAssetEndpoint)
-	data.UseWorkloadMTLS = types.BoolValue(cacheResp.UseWorkloadMtls)
+	data.CacheEndpoint = types.StringValue(cacheResp.GetCacheEndpoint())
+	data.HttpsMtlsCacheEndpoint = types.StringValue(cacheResp.GetHttpsMtlsCacheEndpoint())
+	data.HttpsCacheEndpoint = types.StringValue(cacheResp.GetHttpsCacheEndpoint())
+	data.ServerCAPEM = types.StringValue(cacheResp.GetServerCaPem())
+	data.ClientCertPEM = types.StringValue(cacheResp.GetClientCertPem())
+	data.ClientKeyPEM = types.StringValue(cacheResp.GetClientKeyPem())
+	data.ExpiresAt = tfutil.TimestampToTFString(cacheResp.GetExpiresAt())
+	data.BuildEventEndpoint = types.StringValue(cacheResp.GetBuildEventEndpoint())
+	data.RemoteAssetEndpoint = types.StringValue(cacheResp.GetRemoteAssetEndpoint())
+	data.UseWorkloadMTLS = types.BoolValue(cacheResp.GetUseWorkloadMtls())
 
-	if len(cacheResp.CredentialHelperDomains) > 0 {
-		domainsList, d := types.ListValueFrom(ctx, types.StringType, cacheResp.CredentialHelperDomains)
+	if domains := cacheResp.GetCredentialHelperDomains(); len(domains) > 0 {
+		domainsList, d := types.ListValueFrom(ctx, types.StringType, domains)
 		resp.Diagnostics.Append(d...)
 		if resp.Diagnostics.HasError() {
 			return

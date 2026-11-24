@@ -24,7 +24,7 @@ func NewSecretMetadataDataSource() datasource.DataSource {
 }
 
 type secretMetadataDataSource struct {
-	client ServiceClient
+	client MetadataServiceClient
 }
 
 // SecretMetadataDataSourceModel defines the data source state model.
@@ -91,7 +91,7 @@ func (d *secretMetadataDataSource) Configure(ctx context.Context, req datasource
 		)
 		return
 	}
-	d.client = NewDomainClient(cli)
+	d.client = NewMetadataClient(cli)
 }
 
 func (d *secretMetadataDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
@@ -109,6 +109,14 @@ func (d *secretMetadataDataSource) Read(ctx context.Context, req datasource.Read
 		return
 	}
 
+	if d.client == nil {
+		resp.Diagnostics.AddError(
+			"Unconfigured Client",
+			"The provider client was not configured before reading the data source.",
+		)
+		return
+	}
+
 	objectID := config.ObjectID.ValueString()
 	if objectID == "" {
 		resp.Diagnostics.AddError("Missing Required Attribute", "`object_id` must be specified for namespace_vault_secret_metadata.")
@@ -119,7 +127,13 @@ func (d *secretMetadataDataSource) Read(ctx context.Context, req datasource.Read
 	// Call ListObjects only. NEVER call DescribeObject.
 	rpcResp, err := d.client.ListObjects(ctx, &vaultv1beta.ListObjectsRequest{})
 	if err != nil {
-		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_vault_secret_metadata")
+		if client.IsNotFound(err) {
+			tfutil.AddErrorf(&resp.Diagnostics, "Vault Secret Metadata Not Found", "No secret metadata found with object_id %q: %s", objectID, err.Error())
+			return
+		}
+		if client.HandleGRPCError(ctx, err, &resp.Diagnostics, "read", "namespace_vault_secret_metadata") {
+			tfutil.AddErrorf(&resp.Diagnostics, "Vault Secret Metadata Not Found", "No secret metadata found with object_id %q: %s", objectID, err.Error())
+		}
 		return
 	}
 

@@ -139,6 +139,11 @@ func (r *sharedImageResource) Configure(ctx context.Context, req resource.Config
 }
 
 func (r *sharedImageResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before creating the resource.")
+		return
+	}
+
 	var plan SharedImageResourceModel
 	diags := req.Plan.Get(ctx, &plan)
 	resp.Diagnostics.Append(diags...)
@@ -179,6 +184,10 @@ func (r *sharedImageResource) Create(ctx context.Context, req resource.CreateReq
 		client.HandleGRPCError(ctx, err, &resp.Diagnostics, "create", "namespace_registry_shared_image")
 		return
 	}
+	if shareResp == nil {
+		tfutil.AddErrorf(&resp.Diagnostics, "API Response Error", "ShareImage returned an empty response.")
+		return
+	}
 
 	state := mapSharedImageToModel(shareResp, plan.Repository.ValueString(), plan.Digest.ValueString(), plan)
 	diags = resp.State.Set(ctx, &state)
@@ -186,6 +195,11 @@ func (r *sharedImageResource) Create(ctx context.Context, req resource.CreateReq
 }
 
 func (r *sharedImageResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before reading the resource.")
+		return
+	}
+
 	var state SharedImageResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
@@ -204,8 +218,11 @@ func (r *sharedImageResource) Read(ctx context.Context, req resource.ReadRequest
 	}
 
 	var match *registryv1beta.SharedImage
-	for _, img := range listResp.SharedImages {
-		if img.Id == targetID {
+	for _, img := range listResp.GetSharedImages() {
+		if img == nil {
+			continue
+		}
+		if img.GetId() == targetID {
 			match = img
 			break
 		}
@@ -231,6 +248,11 @@ func (r *sharedImageResource) Update(ctx context.Context, req resource.UpdateReq
 }
 
 func (r *sharedImageResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	if r.client == nil {
+		resp.Diagnostics.AddError("Unconfigured Client", "The provider client was not configured before deleting the resource.")
+		return
+	}
+
 	var state SharedImageResourceModel
 	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)

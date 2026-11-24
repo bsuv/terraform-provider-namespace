@@ -156,6 +156,8 @@ func TestProvider_Configure_TokenFilePermissionsAndSizeWarnings(t *testing.T) {
 	t.Run("Oversized token file is rejected", func(t *testing.T) {
 		t.Setenv("NSC_TOKEN", "")
 		t.Setenv("NSC_TOKEN_FILE", "")
+		t.Setenv("NSC_OIDC_TOKEN", "")
+		t.Setenv("NSC_TENANT_ID", "")
 
 		overPath := filepath.Join(tmpDir, "oversized.json")
 		payload := `{"bearer_token":"nsct_tok"}` + strings.Repeat(" ", (1<<20)+1)
@@ -184,6 +186,8 @@ func TestProvider_Configure_TokenFilePermissionsAndSizeWarnings(t *testing.T) {
 	t.Run("Permissive 0644 token file emits non-blocking warning", func(t *testing.T) {
 		t.Setenv("NSC_TOKEN", "")
 		t.Setenv("NSC_TOKEN_FILE", "")
+		t.Setenv("NSC_OIDC_TOKEN", "")
+		t.Setenv("NSC_TENANT_ID", "")
 		t.Setenv("NSC_GLOBAL_ENDPOINT", "")
 		t.Setenv("NSC_IAM_ENDPOINT", "")
 		t.Setenv("NSC_ENDPOINT", "")

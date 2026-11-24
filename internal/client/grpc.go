@@ -19,11 +19,16 @@ import (
 	"syscall"
 	"time"
 
+	buildkitepb "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/buildkite"
+	networkv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/network/v1beta"
+	vaultv1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/vault/v1beta"
+	stdlib "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/stdlib"
 	endpointutil "github.com/bsuv/terraform-provider-namespace/internal/endpoint"
 	"github.com/bsuv/terraform-provider-namespace/internal/redact"
 	"golang.org/x/net/http/httpproxy"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/protobuf/proto"
 )
 
 const nscVersion = "1"
@@ -103,7 +108,7 @@ func RedactingUnaryInterceptor(writer io.Writer, showRequests, showResponses boo
 		EmitLog(writer, "[DEBUG] RPC request to: %s [%s]\n", method, endpoint)
 
 		if showRequests {
-			if b, err := json.Marshal(req); err == nil {
+			if b, err := marshalRedactedRPCRequest(req); err == nil {
 				EmitLog(writer, "[DEBUG] Payload: %s\n", string(b))
 			}
 		}
@@ -111,9 +116,8 @@ func RedactingUnaryInterceptor(writer io.Writer, showRequests, showResponses boo
 		err := invoker(ctx, method, req, reply, cc, opts...)
 		if err == nil {
 			if showResponses {
-				if b, err := json.Marshal(reply); err == nil {
-					payload := redactSensitiveRPCResponsePayload(method, string(b))
-					EmitLog(writer, "[DEBUG] Response Payload: %s\n", payload)
+				if b, err := marshalRedactedRPCResponse(method, reply); err == nil {
+					EmitLog(writer, "[DEBUG] Response Payload: %s\n", string(b))
 				}
 			}
 		} else {
@@ -121,6 +125,109 @@ func RedactingUnaryInterceptor(writer io.Writer, showRequests, showResponses boo
 		}
 
 		return err
+	}
+}
+
+func marshalRedactedRPCRequest(req any) ([]byte, error) {
+	switch r := req.(type) {
+	case *vaultv1beta.CreateObjectRequest:
+		if r != nil && r.GetValue() != "" {
+			cloned := proto.Clone(r).(*vaultv1beta.CreateObjectRequest)
+			cloned.Value = "[REDACTED SECRET]"
+			return json.Marshal(cloned)
+		}
+	case *vaultv1beta.UpdateObjectRequest:
+		if r != nil && r.GetNewValue() != "" {
+			cloned := proto.Clone(r).(*vaultv1beta.UpdateObjectRequest)
+			cloned.NewValue = "[REDACTED SECRET]"
+			return json.Marshal(cloned)
+		}
+	case *buildkitepb.UpdateQueueRequest:
+		if r != nil && len(r.GetSettings().GetOpenTelemetrySettings().GetHeaders()) > 0 {
+			cloned := proto.Clone(r).(*buildkitepb.UpdateQueueRequest)
+			scrubHTTPHeaders(cloned.GetSettings().GetOpenTelemetrySettings().GetHeaders())
+			return json.Marshal(cloned)
+		}
+	}
+	return json.Marshal(req)
+}
+
+func marshalRedactedRPCResponse(method string, reply any) ([]byte, error) {
+	switch r := reply.(type) {
+	case *vaultv1beta.DescribeObjectResponse:
+		if r != nil && r.GetValue() != "" {
+			cloned := proto.Clone(r).(*vaultv1beta.DescribeObjectResponse)
+			cloned.Value = "[REDACTED SECRET]"
+			return json.Marshal(cloned)
+		}
+	case *buildkitepb.QueueResponse:
+		if r != nil && len(r.GetQueue().GetSettings().GetOpenTelemetrySettings().GetHeaders()) > 0 {
+			cloned := proto.Clone(r).(*buildkitepb.QueueResponse)
+			scrubHTTPHeaders(cloned.GetQueue().GetSettings().GetOpenTelemetrySettings().GetHeaders())
+			return json.Marshal(cloned)
+		}
+	case *buildkitepb.ListQueuesResponse:
+		if r != nil && len(r.GetQueues()) > 0 {
+			cloned := proto.Clone(r).(*buildkitepb.ListQueuesResponse)
+			for _, q := range cloned.GetQueues() {
+				if q != nil {
+					scrubHTTPHeaders(q.GetSettings().GetOpenTelemetrySettings().GetHeaders())
+				}
+			}
+			return json.Marshal(cloned)
+		}
+	case *networkv1beta.GetEgressPolicyResponse:
+		if r != nil && r.GetPolicy() != nil {
+			cloned := proto.Clone(r).(*networkv1beta.GetEgressPolicyResponse)
+			scrubEgressPolicy(cloned.GetPolicy())
+			return json.Marshal(cloned)
+		}
+	case *networkv1beta.ListEgressPoliciesResponse:
+		if r != nil && len(r.GetPolicies()) > 0 {
+			cloned := proto.Clone(r).(*networkv1beta.ListEgressPoliciesResponse)
+			for _, entry := range cloned.GetPolicies() {
+				if entry != nil {
+					scrubEgressPolicy(entry.GetPolicy())
+				}
+			}
+			return json.Marshal(cloned)
+		}
+	}
+	b, err := json.Marshal(reply)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(redactSensitiveRPCResponsePayload(method, string(b))), nil
+}
+
+func scrubHTTPHeaders(headers []*stdlib.HttpHeader) {
+	for _, h := range headers {
+		if h == nil {
+			continue
+		}
+		if h.Value != "" {
+			h.Value = "[REDACTED SECRET]"
+		}
+		if h.ValueFrom != nil && h.ValueFrom.Static != "" {
+			h.ValueFrom.Static = "[REDACTED SECRET]"
+		}
+	}
+}
+
+func scrubEgressPolicy(policy *networkv1beta.EgressPolicy) {
+	if policy == nil || policy.GetSpec() == nil {
+		return
+	}
+	for _, rule := range policy.GetSpec().GetRules() {
+		if rule == nil || rule.GetInject() == nil {
+			continue
+		}
+		if rule.Inject.Value != "" {
+			rule.Inject.Value = "[REDACTED SECRET]"
+		}
+		if rule.Inject.FromEndpoint != nil {
+			scrubHTTPHeaders(rule.Inject.FromEndpoint.Headers)
+		}
 	}
 }
 
@@ -143,6 +250,7 @@ func RedactingStreamInterceptor(writer io.Writer, showRequests, showResponses bo
 		return &redactingClientStream{
 			ClientStream:  clientStream,
 			writer:        writer,
+			method:        method,
 			showRequests:  showRequests,
 			showResponses: showResponses,
 		}, nil
@@ -152,13 +260,14 @@ func RedactingStreamInterceptor(writer io.Writer, showRequests, showResponses bo
 type redactingClientStream struct {
 	grpc.ClientStream
 	writer        io.Writer
+	method        string
 	showRequests  bool
 	showResponses bool
 }
 
 func (s *redactingClientStream) SendMsg(m any) error {
 	if s.showRequests {
-		if b, err := json.Marshal(m); err == nil {
+		if b, err := marshalRedactedRPCRequest(m); err == nil {
 			EmitLog(s.writer, "[DEBUG] Stream SendMsg: %s\n", string(b))
 		}
 	}
@@ -173,7 +282,7 @@ func (s *redactingClientStream) RecvMsg(m any) error {
 	err := s.ClientStream.RecvMsg(m)
 	if err == nil {
 		if s.showResponses {
-			if b, err := json.Marshal(m); err == nil {
+			if b, err := marshalRedactedRPCResponse(s.method, m); err == nil {
 				EmitLog(s.writer, "[DEBUG] Stream RecvMsg: %s\n", string(b))
 			}
 		}

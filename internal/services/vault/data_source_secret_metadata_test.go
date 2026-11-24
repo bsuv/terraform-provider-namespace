@@ -316,3 +316,30 @@ func TestSecretMetadataDataSource_Read_SoftDeletedSecret_NotFound(t *testing.T) 
 		t.Errorf("expected summary containing 'Vault Secret Metadata Not Found', got %q", errMsg)
 	}
 }
+
+func TestSecretMetadataDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Vault.ListObjectsFunc = func(ctx context.Context, req *vaultv1beta.ListObjectsRequest) (*vaultv1beta.ListObjectsResponse, error) {
+		return nil, status.Error(codes.NotFound, "vault index not found")
+	}
+
+	d, schemaResp := setupTestDataSourceSecretMetadata(t, srv)
+	cfg := vault.SecretMetadataDataSourceModel{
+		ID:          types.StringNull(),
+		ObjectID:    types.StringValue("sec-missing"),
+		Description: types.StringNull(),
+		Version:     types.StringNull(),
+		CreatedAt:   types.StringNull(),
+		DeletedAt:   types.StringNull(),
+		Labels:      types.MapNull(types.StringType),
+	}
+	configState := tfsdk.State{Schema: schemaResp.Schema}
+	_ = configState.Set(ctx, &cfg)
+
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: configState.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic when ListObjects returns NotFound")
+	}
+}

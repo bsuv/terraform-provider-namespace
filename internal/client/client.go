@@ -6,12 +6,14 @@ import (
 	"fmt"
 
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/builder/v1beta/builderv1betagrpc"
+	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/buildkite/buildkitegrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/compute/v1beta/computev1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/github/v1beta/githubv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/iam/v1beta/iamv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/bazel/v1beta/bazelv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/gradle/v1beta/gradlev1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/integrations/httpcache/v1beta/httpcachev1betagrpc"
+	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/network/v1beta/networkv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/registry/v1beta/registryv1betagrpc"
 	"buf.build/gen/go/namespace/cloud/grpc/go/proto/namespace/cloud/vault/v1beta/vaultv1betagrpc"
 	"google.golang.org/grpc"
@@ -28,6 +30,8 @@ type Client struct {
 type Config struct {
 	Token           string
 	TokenFile       string
+	OIDCToken       string
+	TenantID        string
 	GlobalEndpoint  string
 	IAMEndpoint     string
 	ComputeEndpoint string
@@ -44,12 +48,14 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		resolvedTS, err := ResolveTokenSource(ctx, AuthConfig{
 			Token:       cfg.Token,
 			TokenFile:   cfg.TokenFile,
+			OIDCToken:   cfg.OIDCToken,
+			TenantID:    cfg.TenantID,
 			IAMEndpoint: cfg.IAMEndpoint,
 			Creds:       cfg.Creds,
 			DialOptions: cfg.DialOptions,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("failed to resolve authentication token: %w", err)
+			return nil, fmt.Errorf("failed to resolve authentication credentials: %w", err)
 		}
 		ts = resolvedTS
 	}
@@ -244,4 +250,50 @@ func (c *Client) VaultClient(ctx context.Context) (vaultv1betagrpc.VaultServiceC
 		return nil, err
 	}
 	return vaultv1betagrpc.NewVaultServiceClient(conn), nil
+}
+
+// UnauthenticatedTokenClient returns a TokenServiceClient connected to the IAM endpoint
+// without an Authorization Bearer header (used for OIDC token exchange).
+func (c *Client) UnauthenticatedTokenClient(ctx context.Context) (iamv1betagrpc.TokenServiceClient, error) {
+	conn, err := c.pool.UnauthenticatedIAMConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return iamv1betagrpc.NewTokenServiceClient(conn), nil
+}
+
+// QueueClient returns a QueueServiceClient connected to the Global endpoint.
+func (c *Client) QueueClient(ctx context.Context) (buildkitegrpc.QueueServiceClient, error) {
+	conn, err := c.pool.GlobalConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return buildkitegrpc.NewQueueServiceClient(conn), nil
+}
+
+// EgressPolicyClient returns an EgressPolicyServiceClient connected to the Global endpoint.
+func (c *Client) EgressPolicyClient(ctx context.Context) (networkv1betagrpc.EgressPolicyServiceClient, error) {
+	conn, err := c.pool.GlobalConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return networkv1betagrpc.NewEgressPolicyServiceClient(conn), nil
+}
+
+// BazelClient returns a BazelServiceClient connected to the Global endpoint.
+func (c *Client) BazelClient(ctx context.Context) (bazelv1betagrpc.BazelServiceClient, error) {
+	conn, err := c.pool.GlobalConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return bazelv1betagrpc.NewBazelServiceClient(conn), nil
+}
+
+// UsageClient returns a UsageServiceClient connected to the Compute endpoint.
+func (c *Client) UsageClient(ctx context.Context) (computev1betagrpc.UsageServiceClient, error) {
+	conn, err := c.pool.ComputeConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return computev1betagrpc.NewUsageServiceClient(conn), nil
 }

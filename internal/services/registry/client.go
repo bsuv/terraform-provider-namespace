@@ -20,6 +20,8 @@ type ServiceClient interface {
 	UpdateRepositoryPolicy(ctx context.Context, req *registryv1beta.UpdateRepositoryPolicyRequest) (*emptypb.Empty, error)
 	GetImage(ctx context.Context, req *registryv1beta.GetImageRequest) (*registryv1beta.GetImageResponse, error)
 	ListImages(ctx context.Context, req *registryv1beta.ListImagesRequest) (*registryv1beta.ListImagesResponse, error)
+	ListRepositories(ctx context.Context, req *registryv1beta.ListRepositoriesRequest) (*registryv1beta.ListRepositoriesResponse, error)
+	ListTags(ctx context.Context, req *registryv1beta.ListTagsRequest) (*registryv1beta.ListTagsResponse, error)
 }
 
 // DomainClient adapts *client.Client to ServiceClient applying RPC policies.
@@ -128,5 +130,27 @@ func (d *DomainClient) ListImages(ctx context.Context, req *registryv1beta.ListI
 	}
 	return client.ExecutePaginatedRead(ctx, func(callCtx context.Context) (*registryv1beta.ListImagesResponse, error) {
 		return cli.ListImages(callCtx, req)
+	})
+}
+
+// ListRepositories lists container registry repositories with the bounded paginated-read policy.
+func (d *DomainClient) ListRepositories(ctx context.Context, req *registryv1beta.ListRepositoriesRequest) (*registryv1beta.ListRepositoriesResponse, error) {
+	cli, err := d.client.RegistryClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecutePaginatedRead(ctx, func(callCtx context.Context) (*registryv1beta.ListRepositoriesResponse, error) {
+		return cli.ListRepositories(callCtx, req)
+	})
+}
+
+// ListTags lists container image tags in a repository with the bounded paginated-read policy.
+func (d *DomainClient) ListTags(ctx context.Context, req *registryv1beta.ListTagsRequest) (*registryv1beta.ListTagsResponse, error) {
+	cli, err := d.client.RegistryClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ExecutePaginatedRead(ctx, func(callCtx context.Context) (*registryv1beta.ListTagsResponse, error) {
+		return cli.ListTags(callCtx, req)
 	})
 }

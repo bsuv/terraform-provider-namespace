@@ -3,6 +3,7 @@ package github_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 
 	computev1beta "buf.build/gen/go/namespace/cloud/protocolbuffers/go/proto/namespace/cloud/compute/v1beta"
@@ -257,5 +258,65 @@ func TestRunnerProfilesDataSource_Read_CustomPermissionsAndWindows(t *testing.T)
 	_ = got.Profiles[0].InstanceShape.As(ctx, &shape, basetypes.ObjectAsOptions{})
 	if shape.OS.ValueString() != "windows" {
 		t.Errorf("expected instance_shape.os 'windows', got %q", shape.OS.ValueString())
+	}
+}
+
+type stubRunnerProfilesClient struct {
+	github.ServiceClient
+	resp *githubv1beta.ListProfilesResponse
+}
+
+func (s *stubRunnerProfilesClient) ListProfiles(context.Context, *emptypb.Empty) (*githubv1beta.ListProfilesResponse, error) {
+	return s.resp, nil
+}
+
+func TestRunnerProfilesDataSource_Read_NotFoundReturnsError(t *testing.T) {
+	ctx := context.Background()
+	srv := testutil.NewMockServer()
+	srv.Profile.ListProfilesFunc = func(ctx context.Context, req *emptypb.Empty) (*githubv1beta.ListProfilesResponse, error) {
+		return nil, status.Error(codes.NotFound, "runner profiles missing")
+	}
+
+	d, schemaResp := setupTestDataSourceRunnerProfiles(t, srv)
+	resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected error diagnostic on NotFound")
+	}
+}
+
+func TestRunnerProfilesDataSource_ConcurrentRead_NoSliceMutationRace(t *testing.T) {
+	ctx := context.Background()
+	pZ := sampleFullProfile("prof_z", 1)
+	pA := sampleFullProfile("prof_a", 1)
+	sharedSlice := []*githubv1beta.RunnerProfileWithStatus{pZ, nil, pA}
+	sharedResp := &githubv1beta.ListProfilesResponse{Profiles: sharedSlice}
+
+	d := github.NewRunnerProfilesDataSourceWithClient(&stubRunnerProfilesClient{resp: sharedResp})
+	var schemaResp datasource.SchemaResponse
+	d.Schema(ctx, datasource.SchemaRequest{}, &schemaResp)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+			d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: schemaResp.Schema}}, resp)
+			if resp.Diagnostics.HasError() {
+				t.Errorf("unexpected diagnostics: %v", resp.Diagnostics)
+				return
+			}
+			var got github.RunnerProfilesDataSourceModel
+			_ = resp.State.Get(ctx, &got)
+			if len(got.Profiles) != 2 || got.Profiles[0].ProfileID.ValueString() != "prof_a" || got.Profiles[1].ProfileID.ValueString() != "prof_z" {
+				t.Errorf("unexpected sorted profiles: %+v", got.Profiles)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if sharedSlice[0] != pZ || sharedSlice[1] != nil || sharedSlice[2] != pA {
+		t.Fatalf("caller slice was mutated in place: %v", sharedSlice)
 	}
 }
