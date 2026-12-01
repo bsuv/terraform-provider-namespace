@@ -1,9 +1,9 @@
 buf.build/gen/go/namespace/bazel/protocolbuffers/go v1.36.12-20260717182923-633d56cd145e.2 h1:ld7Rm3NMVEYRsSuxbnw2bv1kECoGs//0UqIwDUVoIy8=
 buf.build/gen/go/namespace/bazel/protocolbuffers/go v1.36.12-20260717182923-633d56cd145e.2/go.mod h1:zxytu9g+lg+R/S7nG/trcmBcrd9KAZeHqQbgtChow7U=
-buf.build/gen/go/namespace/cloud/grpc/go v1.6.2-20261106090801-6db93b78d1d9.1 h1:lYnzUL8YOBjrKR8f5fFTMi5dpeG5RsMrwHzaMezLq9g=
-buf.build/gen/go/namespace/cloud/grpc/go v1.6.2-20261106090801-6db93b78d1d9.1/go.mod h1:DMglZlbcPBtD6apNG3s/pQJ35fwonOSheVLIvraT0LI=
-buf.build/gen/go/namespace/cloud/protocolbuffers/go v1.36.12-20261106090801-6db93b78d1d9.2 h1:v8zK8vs2XN5bkAaQ1pea/G44J+wGvQ1gsfhD+uCvdoM=
-buf.build/gen/go/namespace/cloud/protocolbuffers/go v1.36.12-20261106090801-6db93b78d1d9.2/go.mod h1:IB5EzvWVDyFTQd7OUERXKlL+1pRhA4tfF7M6s7/z2WU=
+buf.build/gen/go/namespace/cloud/grpc/go v1.6.2-20261126233042-fcc770ce6bd0.1 h1:JuqARKBDoGiNG98XTe07vTxf4jfOIWc2aMaA7xHtKgY=
+buf.build/gen/go/namespace/cloud/grpc/go v1.6.2-20261126233042-fcc770ce6bd0.1/go.mod h1:kzC6d48Iwyt9mv/UAleSWN4aDZMOVPSFKBSJduggnio=
+buf.build/gen/go/namespace/cloud/protocolbuffers/go v1.36.12-20261126233042-fcc770ce6bd0.2 h1:KpYFhJCpn/NlYTtp7r7/I1EPycYeNMN8YVDwHofrPEw=
+buf.build/gen/go/namespace/cloud/protocolbuffers/go v1.36.12-20261126233042-fcc770ce6bd0.2/go.mod h1:IB5EzvWVDyFTQd7OUERXKlL+1pRhA4tfF7M6s7/z2WU=
 dario.cat/mergo v1.0.0 h1:AGCNq9Evsj31mOgNPcLyXc+4PNABt905YmuqPYYpBWk=
 dario.cat/mergo v1.0.0/go.mod h1:uNxQE+84aUszobStD9th8a29P2fMDhsBdgRYvZOxGmk=
 github.com/BurntSushi/toml v1.2.1 h1:9F2/+DoOYIOksmaJFPw1tGFy1eDnIJXg+UHjuD8lTak=
