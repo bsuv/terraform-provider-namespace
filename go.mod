@@ -3,8 +3,8 @@ module github.com/bsuv/terraform-provider-namespace
 go 1.26.11
 
 require (
-	buf.build/gen/go/namespace/cloud/grpc/go v1.6.2-20261106090801-6db93b78d1d9.1
-	buf.build/gen/go/namespace/cloud/protocolbuffers/go v1.36.12-20261106090801-6db93b78d1d9.2
+	buf.build/gen/go/namespace/cloud/grpc/go v1.6.2-20261126233042-fcc770ce6bd0.1
+	buf.build/gen/go/namespace/cloud/protocolbuffers/go v1.36.12-20261126233042-fcc770ce6bd0.2
 	github.com/hashicorp/go-plugin v1.8.0
 	github.com/hashicorp/terraform-json v0.29.0
 	github.com/hashicorp/terraform-plugin-docs v0.25.0
