@@ -1,11 +1,11 @@
 # Namespace Cloud gRPC API Surface Catalog & Terraform Object Inventory
 
-- **Specification Revision:** 2026-11-06
-- **Protobuf Package Base:** `buf.build/gen/go/namespace/cloud/protocolbuffers/go@v1.36.12-20261106090801-6db93b78d1d9.2`
-- **gRPC Stubs Package Base:** `buf.build/gen/go/namespace/cloud/grpc/go@v1.6.2-20261106090801-6db93b78d1d9.1`
+- **Specification Revision:** 2026-12-08
+- **Protobuf Package Base:** `buf.build/gen/go/namespace/cloud/protocolbuffers/go@v1.36.12-20261208134849-e5ba58d8b442.2`
+- **gRPC Stubs Package Base:** `buf.build/gen/go/namespace/cloud/grpc/go@v1.6.2-20261208134849-e5ba58d8b442.1`
 - **Client Auth & Transport:** In-tree `internal/client` (Go stdlib + `google.golang.org/grpc`)
 - **Terraform Plugin Framework:** `v1.19.0`
-- **Go Baseline:** `1.26.11`
+- **Go Baseline:** `1.27.5`
 
 ---
 

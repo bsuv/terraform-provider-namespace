@@ -28,7 +28,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.27.5'
           cache: true
 
       - name: Verify Module Tidy & Dependencies
@@ -50,7 +50,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.27.5'
           cache: true
 
       - name: Set up Terraform
@@ -69,7 +69,7 @@ jobs:
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.15.0
+          version: v2.16.0
           args: --timeout=5m ./...
 
       - name: Run actionlint
@@ -107,7 +107,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.27.5'
           cache: true
 
       - name: Generate tfplugindocs & Check Diff
@@ -134,7 +134,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.27.5'
           cache: true
 
       - name: Set up Terraform (${{ matrix.terraform_version }})
@@ -193,7 +193,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.27.5'
           cache: true
 
       - name: Set up Terraform
@@ -206,14 +206,14 @@ jobs:
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: 'v2.20.2'
+          version: 'v2.20.5'
           args: check
 
       - name: Build GoReleaser Snapshot
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: 'v2.20.2'
+          version: 'v2.20.5'
           args: release --snapshot --clean --skip=publish,sign
 
       - name: Stage GoReleaser Snapshot Assets
